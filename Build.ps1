@@ -19,7 +19,10 @@ if(Test-Path portable\scanner.exe){
  Rename-Item portable portable-legacy
 }
 New-Item -ItemType Directory -Force portable|Out-Null
-Copy-Item nativeui\DiskDeflator.exe 'portable\Disk Deflator.exe'
+$destination=Join-Path $PSScriptRoot "portable\Disk Deflator.exe"
+$staged=Join-Path $PSScriptRoot "portable\DiskDeflator.new"
+Copy-Item nativeui\DiskDeflator.exe $staged
+if(Test-Path $destination){[IO.File]::Replace($staged,$destination,"$PSScriptRoot\portable\DiskDeflator.previous")}else{Move-Item -LiteralPath $staged -Destination $destination}
 Copy-Item README.md,LICENSE-Blood.txt,DiskDeflator.ps1,VERSION,dd.cmd portable
 .\Smoke.ps1
 $items=@("Disk Deflator.exe","DiskDeflator.ps1","dd.cmd","VERSION","LICENSE-Blood.txt","README.md") |ForEach-Object {Join-Path "$PSScriptRoot\portable" $_}
