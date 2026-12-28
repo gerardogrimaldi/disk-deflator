@@ -1,0 +1,619 @@
+namespace nativeui
+
+extern service Win {
+ fn watch(path:[u8])->u32 = "dd_watch";
+ fn change(mut out:[u8])->u64 = "dd_change";
+ fn info(path:[u8])->u64 = "dd_info";
+ fn space(letter: u32, mode: u32) -> u64 = "dd_space";
+ fn pick(kind: u32, mut out: [u8]) -> u64 = "dd_pick";
+ fn action(op: u32, path: [u8], size: u64, folder: u32) -> u32 = "dd_action";
+}
+
+pub struct Drive { path: str, total: u64, free: u64 }
+pub struct Node {
+ name: str, parent: u64, dir: bool,
+ size: u64 = 0, count: u64 = 0, skipped: u64 = 0,
+ first: u64 = 0, next: u64 = 0
+}
+@derive(Copy)
+pub struct Hit { id: u64, size: u64 }
+pub struct State {
+ shortcut:str="", live:bool=false, stale:bool=false, last:str="", changes:Vec<str> = [], freeids:Vec<u64> = [], head:u64=0,
+ drives: Vec<Drive>, nodes: Vec<Node>, todo: Vec<u64>, shown: Vec<Hit>,
+ entries: Vec<std.sys.DirEntry>, cursor: u64 = 0, active: u64 = 0,
+ path: str = "", note: str = "", query: str = "",
+ folder: u64 = 0, selected: u64 = 0, page: u64 = 0,
+ scanning: bool = false, largest: bool = false, order: u64 = 0,
+ epoch: u64 = 0, bytes: u64 = 0, files: u64 = 0
+}
+
+pub enum Msg {
+ DriveAt(u64), Pick(u32), Start(str), Tick(u64), Poll(u64), Stop, Up, Largest, Order, Page(u64),
+ Select(u64), Enter, Filter(str), Act(u32), Refresh
+}
+fn disks() -> Vec<Drive> needs { Win } {
+ let result: Vec<Drive> = []
+ let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+ for i in 0..26 {
+  let c = letters.byte(i).to_u32()
+  let total = Win.space(c,0)
+  if total>0 {
+   let name = letters[i..i+1]
+   result.push(Drive {path: "$name:\\", total: total, free: Win.space(c,1)})
+  }
+ }
+ result
+}
+fn units(n: u64) -> str {
+ let names = ["B","KiB","MiB","GiB","TiB","PiB"]
+ let k: u64 = 0
+ let base: u64 = 1
+ while k<5 && n/base>=1024 { k+=1; base*=1024 }
+ if k==0 { return "$n B" }
+ "${n/base}.${n%base*10/base} ${names[k]}"
+}
+fn full(s: State, id: u64) -> str {
+ let j=id
+ let tail=""
+ while j>0 {
+  tail="\\${s.nodes[j].name}$tail"
+  j=s.nodes[j].parent
+ }
+ if s.path.ends_with("\\") && id>0 {return "${s.path}${tail[1..tail.len()]}"}
+ "${s.path}$tail"
+}
+fn lower(x: str) -> str {
+ let b=std.bytes.of_str(x)
+ for i in 0..b.len() {
+  let c=b[i]
+  if c>=65 && c<=90 { b[i]=c+32 }
+ }
+ std.text.from_utf8(b) ?? ""
+}
+fn refresh(mut s: State) {
+ s.selected=0
+ s.page=0
+ s.shown.clear()
+ if s.nodes.is_empty() || s.scanning {return}
+ let q=lower(s.query)
+ let id=if s.largest {1} else {s.nodes[s.folder].first}
+ while id>0 && id<s.nodes.len() {
+  let n=s.nodes[id]
+  if !n.name.is_empty() && (!s.largest || !n.dir) && (q.is_empty() || lower(n.name).contains(q)) {
+   s.shown.push(Hit {id:id,size:n.size})
+  }
+  id=if s.largest {id+1} else {n.next}
+ }
+ s.shown.sort_by { a,b => if a.size>b.size {.Less} else if a.size<b.size {.Greater} else {.Equal} }
+ if s.largest && s.shown.len()>1000 {s.shown=s.shown.slice(0,1000)}
+}
+fn begin(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs {Win} {
+ if path.len()<3 || path.starts_with("\\") {return}
+ s.changes.clear();s.freeids.clear();s.head=0;s.last="";s.stale=false;s.live=Win.watch(path)==1
+ s.epoch+=1
+ s.path=path.clone()
+ s.bytes=0;s.files=0;s.folder=0;s.selected=0;s.page=0
+ s.nodes.clear();s.todo.clear();s.shown.clear();s.entries.clear();s.cursor=0;s.active=0
+ s.nodes.push(Node {name:"",parent:0,dir:true})
+ s.todo.push(0)
+ s.note="";s.query="";s.largest=false;s.scanning=true
+ cmds.after(std.time.millis(1),Msg.Tick(s.epoch))
+}
+fn step(mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs } {
+ let budget: u64 = 256
+ while budget>0 {
+  budget-=1
+  if s.cursor>=s.entries.len() {
+   if s.todo.is_empty() {
+    let j=s.nodes.len()
+    while j>1 {
+     j-=1
+     let p=s.nodes[j].parent
+     let size=s.nodes[j].size
+     let count=s.nodes[j].count
+     let missed=s.nodes[j].skipped
+     s.nodes[p].size+=size
+     s.nodes[p].count+=count
+     s.nodes[p].skipped+=missed
+    }
+    s.scanning=false;refresh(mut s);return
+   }
+   let p=s.todo.pop() ?? 0
+   s.active=p;s.cursor=0
+   let path=full(s,p)
+   s.entries=std.sys.Fs.list(path) catch { std.sys.IoError { .. } => {s.nodes[p].skipped+=1; []} }
+   continue
+  }
+  let p=s.active
+  let entry=s.entries[s.cursor]
+  s.cursor+=1
+  let dir=entry.kind==std.sys.FileKind.Dir
+  if !dir && entry.kind!=std.sys.FileKind.File {s.nodes[p].skipped+=1;continue}
+  let size:u64=0
+  let id=s.nodes.len()
+  if dir {s.todo.push(id)} else {
+   let prefix=full(s,p)
+   let path=if prefix.ends_with("\\") {"$prefix${entry.name}"} else {"$prefix\\${entry.name}"}
+   let info=std.sys.Fs.stat(path) catch {std.sys.IoError { .. }=>{s.nodes[p].skipped+=1;continue}}
+   size=info.len;s.bytes+=size;s.files+=1
+  }
+  let prev=s.nodes[p].first
+  s.nodes.push(Node {name:entry.name.clone(),parent:p,dir:dir,size:size,count:if dir {0}else{1},next:prev})
+  s.nodes[p].first=id
+ }
+ cmds.after(std.time.millis(1),Msg.Tick(s.epoch))
+}
+
+fn child(s:State,p:u64,name:str)->u64 {
+ let i=s.nodes[p].first
+ while i>0 {
+  if s.nodes[i].name==name {return i}
+  i=s.nodes[i].next
+ }
+ 0
+}
+fn adjust(mut s:State,parent:u64,size:u64,count:u64,miss:u64,add:bool){
+ let p=parent
+ while true {
+  if add {s.nodes[p].size+=size;s.nodes[p].count+=count;s.nodes[p].skipped+=miss}
+  else {s.nodes[p].size-=size;s.nodes[p].count-=count;s.nodes[p].skipped-=miss}
+  if p==0 {break}
+  p=s.nodes[p].parent
+ }
+ s.bytes=s.nodes[0].size;s.files=s.nodes[0].count
+}
+fn unlink(mut s:State,p:u64,id:u64){
+ let prev=s.nodes[p].first
+ let next=s.nodes[id].next
+ if prev==id {s.nodes[p].first=next}
+ else {
+  while s.nodes[prev].next!=id {prev=s.nodes[prev].next}
+  s.nodes[prev].next=next
+ }
+ let size=s.nodes[id].size
+ let count=s.nodes[id].count
+ let miss=s.nodes[id].skipped
+ adjust(mut s,p,size,count,miss,false)
+}
+fn detach(mut s:State,p:u64,id:u64){
+ unlink(mut s,p,id)
+ let stack:Vec<u64> = [id]
+ while !stack.is_empty(){
+  let j=stack.pop() ?? 0
+  if j==s.folder {s.folder=p}
+  if j==s.selected {s.selected=0}
+  let k=s.nodes[j].first
+  while k>0 {stack.push(k);k=s.nodes[k].next}
+  s.nodes[j].name=""
+  s.freeids.push(j)
+ }
+}
+fn locate(s:State,rel:str)->u64 {
+ let p:u64=0
+ let start:u64=0
+ for i in 0..rel.len(){
+  if rel.byte(i)==92 {
+   p=child(s,p,rel[start..i])
+   if p==0 || !s.nodes[p].dir {return 0}
+   start=i+1
+  }
+ }
+ let name=rel[start..rel.len()]
+ let id=child(s,p,name)
+ id
+}
+fn relocate(mut s:State,old:str,rel:str)->bool {
+ let src=locate(s,old)
+ if src==0 {return false}
+ let p:u64=0
+ let start:u64=0
+ for i in 0..rel.len(){
+  if rel.byte(i)==92 {
+   p=child(s,p,rel[start..i])
+   if p==0 || !s.nodes[p].dir {return false}
+   start=i+1
+  }
+ }
+ let name=rel[start..rel.len()]
+ let id=child(s,p,name)
+
+ if id!=0 {return false}
+ let ancestor=p
+ while ancestor>0 {if ancestor==src {return false};ancestor=s.nodes[ancestor].parent}
+ let from=s.nodes[src].parent
+ unlink(mut s,from,src)
+ let first=s.nodes[p].first
+ s.nodes[src].parent=p;s.nodes[src].name=name.clone();s.nodes[src].next=first
+ s.nodes[p].first=src
+ let size=s.nodes[src].size
+ let count=s.nodes[src].count
+ let missed=s.nodes[src].skipped
+ adjust(mut s,p,size,count,missed,true)
+ s.last=name.clone()
+ true
+}
+fn update(mut s:State,rel:str) -> bool needs { Win,std.sys.Fs } {
+ let p:u64=0
+ let start:u64=0
+ for i in 0..rel.len(){
+  if rel.byte(i)==92 {
+   p=child(s,p,rel[start..i])
+   if p==0 || !s.nodes[p].dir {return false}
+   start=i+1
+  }
+ }
+ let name=rel[start..rel.len()]
+ let id=child(s,p,name)
+ let path=if s.path.ends_with("\\") {"${s.path}$rel"}else{"${s.path}\\$rel"}
+ let value=Win.info(path)
+ let invalid:u64=18446744073709551615
+ if value==invalid {if id>0 {s.stale=true};return false}
+ let dir=value==invalid-2
+ if id>0 && s.nodes[id].dir==dir && value!=invalid-1 {
+  if dir {return false}
+  let old=s.nodes[id].size
+  if old!=value {
+   adjust(mut s,p,old,0,0,false)
+   adjust(mut s,p,value,0,0,true)
+   s.nodes[id].size=value
+  }
+  s.last=name.clone()
+  return old!=value
+ }
+ if id>0 {detach(mut s,p,id)}
+ if value==invalid-1 {if id>0 {s.last=name.clone()};return id>0}
+ let size=if dir {0}else{value}
+ let count:u64=if dir {0}else{1}
+ let node=Node{name:name.clone(),dir:dir,parent:p,size:size,count:count,next:s.nodes[p].first}
+ let j=s.freeids.pop() ?? s.nodes.len()
+ if j==s.nodes.len(){s.nodes.push(move node)}else{s.nodes[j]=move node}
+ s.nodes[p].first=j
+ adjust(mut s,p,size,count,0,true)
+ s.last=name.clone()
+ if dir {
+  let items=std.sys.Fs.list(path) catch {std.sys.IoError { .. }=>{adjust(mut s,j,0,0,1,true);[]}}
+  for item in items {s.changes.push("x$rel\\${item.name}")}
+ }
+ true
+}
+fn listen(mut s:State,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
+ if s.live {
+  let buf:Vec<u8> = Vec.filled(4096,0)
+  for i in 0..512 {
+   let len=Win.change(mut buf.items.slice_mut(0,4096))
+   if len==0 {break}
+   if len>=4096 {s.live=false;s.stale=true;break}
+   let rel=std.text.from_utf8_slice(buf[0..len]) ?? ""
+   if !rel.is_empty(){s.changes.push(move rel)}
+  }
+ }
+ if s.scanning {return}
+ let dirty=false
+ let page=s.page
+ let folder=s.folder
+ for i in 0..512 {
+  if s.head>=s.changes.len(){break}
+  let event=s.changes[s.head].clone()
+  s.head+=1
+  let rel=event[1..event.len()].clone()
+  if event.byte(0)==4 && s.head<s.changes.len() {
+   let pair=s.changes[s.head].clone()
+   if pair.byte(0)==5 && relocate(mut s,rel,pair[1..pair.len()].clone()) {dirty=true;continue}
+  }
+  if update(mut s,rel){dirty=true}
+ }
+ if s.head==s.changes.len(){s.changes.clear();s.head=0}
+ if dirty {
+  let selected=s.selected
+  refresh(mut s)
+  if page<s.shown.len() && folder==s.folder {s.page=page}
+  s.selected=selected
+  s.drives=disks()
+ }
+ if s.live || !s.changes.is_empty(){
+  cmds.after(std.time.millis(if s.changes.is_empty(){350}else{10}),Msg.Poll(s.epoch))
+ }
+}
+fn choose(mut s:State,path:str,mut cmds:ui.Cmds<Msg>) needs {Win}{
+ if path.starts_with("\\"){s.note="Choose a local folder.";return}
+ if path==s.path && s.scanning {return}
+ if !s.scanning && !s.nodes.is_empty() {
+  let prefix=if s.path.ends_with("\\"){s.path.clone()}else{"${s.path}\\"}
+  let id=if path.starts_with(prefix) && path.len()>prefix.len(){locate(s,path[prefix.len()..path.len()])}else{0}
+  if path==s.path || (id>0 && s.nodes[id].dir){
+   s.folder=id;s.largest=false;s.query="";s.note="";refresh(mut s);return
+  }
+ }
+ begin(mut s,path,mut cmds)
+}
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Win } {
+ match move msg {
+  .DriveAt(i)=>{if i<s.drives.len() {let path=s.drives[i].path.clone(); choose(mut s,path,mut cmds)}}
+  .Pick(k)=>{
+   let buf: Vec<u8> = Vec.filled(4096,0)
+   let len=Win.pick(k,mut buf.items.slice_mut(0,4096))
+   let path=std.text.from_utf8_slice(buf[0..len]) ?? ""
+   if len>0 {choose(mut s,path,mut cmds)}
+  }
+  .Start(path)=>begin(mut s,path,mut cmds)
+  .Tick(epoch)=>{if epoch==s.epoch && s.scanning {step(mut s,mut cmds);listen(mut s,mut cmds)}}
+  .Poll(epoch)=>{if epoch==s.epoch && !s.scanning {listen(mut s,mut cmds)}}
+  .Stop=>{let _closed=Win.watch("");s.live=false;s.changes.clear();s.scanning=false;s.epoch+=1;s.nodes.clear();s.entries.clear();s.todo.clear();s.path="";s.note="Scan stopped"}
+  .Refresh=>{s.drives=disks()}
+  .Up=>{if !s.nodes.is_empty() && !s.scanning {
+   if s.largest {s.largest=false} else {s.folder=s.nodes[s.folder].parent}
+   s.query="";refresh(mut s)
+  }}
+  .Largest=>{s.largest=!s.largest;s.query="";refresh(mut s)}
+  .Filter(q)=>{s.query=move q;refresh(mut s)}
+  .Order=>{s.order=1-s.order;s.selected=0;s.page=0}
+  .Page(p)=>{if p<s.shown.len(){s.page=p;s.selected=0}}
+  .Select(i)=>{if i>0 && i<s.nodes.len() {
+   if s.selected==i && s.nodes[i].dir {s.folder=i;s.query="";refresh(mut s)}else{s.selected=i}
+   s.note=""
+  }}
+  .Enter=>{if s.selected>0 && s.nodes[s.selected].dir {s.folder=s.selected;s.query="";refresh(mut s)}}
+  .Act(op)=>{
+   if op<3 || s.selected>0 {
+    let path=if op<3 {""}else{full(s,s.selected)}
+    let size=if op<3 {0}else{s.nodes[s.selected].size}
+    let dir:u32=if op>=3 && s.nodes[s.selected].dir {1}else{0}
+    if op==5 && s.nodes[s.selected].skipped>0 {s.note="Incomplete scan. Cleanup disabled."}
+    else {
+     let rc=Win.action(op,path,size,dir)
+     if rc==1 {s.drives=disks();let p=s.nodes[s.selected].parent;let id=s.selected;detach(mut s,p,id);refresh(mut s);s.note="Recycled"}
+     if rc==2 {s.note="Protected, changed or unsupported path. Check Explorer or Installed apps."}
+     if rc==3 {s.note="Canceled or blocked. Check locks and rescan before retrying."}
+    }
+   }
+  }
+ }
+}
+fn color(c:u32)->ui.Color {ui.Color.from_rgb(c,1.0)}
+fn font(mut v:ui.View<Msg>, c:u32, size:f32)->ui.StyleId {
+ v.style(ui.Style {color:.Some(color(c)),font:ui.Font.sized(size,ui.FACE_SEMIBOLD)})
+}
+fn btn(mut v:ui.View<Msg>,key:str,label:str,move msg:Msg,selected:bool) {
+ let style=v.style(ui.Style {bg:.Some(color(if selected {0x51e1bd}else{0x28374c})),hover_bg:.Some(color(if selected {0x85ffe0}else{0x3a526f})),color:.Some(color(if selected {0x081c20}else{0xe8f0ff})),radius:7.0,pad:ui.Insets.xy(12.0,9.0),font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD)})
+ v.button_styled(key,label,style,move msg)
+}
+fn bar(mut v:ui.View<Msg>,amt:u64,total:u64,width:f32,tint:u32){
+ let frac=if total==0 {0.0}else{amt.to_f32()/total.to_f32()}
+ let fill=if frac>1.0 {width}else{frac*width}
+ v.row("track",ui.Box {w:.Fixed(width),h:.Fixed(7.0),style:v.style(ui.Style{bg:.Some(color(0x303e54)),radius:3.5})}) {mut v=>
+ if fill>0.0 {v.rect("filled",ui.Box{w:.Fixed(fill),h:.Fixed(7.0),style:v.style(ui.Style{bg:.Some(color(tint)),radius:3.5})})}
+ }
+}
+fn draw(s: State, mut v: ui.View<Msg>) {
+ let dim=font(mut v,0xa7b7cf,13.0)
+ let body=font(mut v,0xf2f6ff,14.0)
+ let accent=font(mut v,0x55e6c1,13.0)
+ let heading=font(mut v,0xf4f7ff,22.0)
+ let card=v.style(ui.Style{bg:.Some(color(0x192536)),radius:12.0,pad:ui.Insets.xy(16.0,14.0)})
+ v.row("app",ui.Box{h:.Fill,style:v.style(ui.Style{bg:.Some(color(0x0e1520))})}){mut v=>
+  v.col("side",ui.Box{w:.Fixed(242.0),h:.Fill,gap:14.0,style:v.style(ui.Style{bg:.Some(color(0x141e2c)),pad:ui.Insets.xy(18.0,22.0)})}){mut v=>
+   v.text("name","Disk Deflator",heading)
+   v.text("disks","LOCAL DRIVES",accent)
+   v.scroll("volume",ui.Box{h:.Fill,gap:9.0}){mut v=>
+   for i in 0..s.drives.len(){
+    let d=s.drives[i]
+    v.col("drive$i",ui.Box{gap:9.0,style:card}){mut v=>
+     btn(mut v,"scan","Scan  ${d.path}",.DriveAt(i),s.path.starts_with(d.path))
+     bar(mut v,d.total-d.free,d.total,156.0,if d.free<d.total/10{0xff846f}else{0x56e3bc})
+     v.text("free","${units(d.free)} free",body)
+     v.text("size","${units(d.total)} total",dim)
+    }
+   }}
+   if !s.shortcut.is_empty() && s.path!=s.shortcut {btn(mut v,"target","Scan supplied folder",.Start(s.shortcut.clone()),true)}
+   btn(mut v,"folder","Choose folder",.Pick(0),true)
+   btn(mut v,"users","My files",.Pick(3),false)
+   btn(mut v,"apps","Program Files",.Pick(1),false)
+   btn(mut v,"x86","Program Files (x86)",.Pick(2),false)
+   btn(mut v,"installed","Installed apps",.Act(0),false)
+   btn(mut v,"bin","Recycle Bin",.Act(1),false)
+   btn(mut v,"settings","Storage settings",.Act(2),false)
+   btn(mut v,"reload","Refresh drives",.Refresh,false)
+  }
+  v.col("main",ui.Box{h:.Fill,gap:13.0,style:v.style(ui.Style{pad:ui.Insets.xy(22.0,22.0)})}){mut v=>
+   if s.nodes.is_empty(){
+    v.text("head","Storage overview",heading)
+    v.text("intro","Select a drive or choose a folder to inspect its contents.",dim)
+    v.scroll("all",ui.Box{h:.Fill,gap:12.0}){mut v=>
+     for i in 0..s.drives.len(){
+      let d=s.drives[i]
+      v.col("capacity$i",ui.Box{style:card,gap:14.0}){mut v=>
+       v.text("drive","${d.path}      ${units(d.total-d.free)} used     /     ${units(d.free)} free",body)
+       bar(mut v,d.total-d.free,d.total,510.0,0x689cff)
+       btn(mut v,"inspect","Inspect drive",.DriveAt(i),false)
+      }
+     }
+    }
+   }else if s.scanning{
+    v.text("title","Scanning",heading)
+    v.text("where",s.path,dim)
+    v.col("progress",ui.Box{style:card,gap:14.0}){mut v=>
+     v.text("bytes",units(s.bytes),heading)
+     v.text("files","${s.files} files read     /     ${s.todo.len()} folders queued",body)
+     v.text_box("active",full(s,s.active),.Fill,.Fixed(38.0),dim)
+     btn(mut v,"cancel","Stop scan",.Stop,true)
+    }
+   }else{
+    let t=s.nodes[if s.largest {0}else{s.folder}]
+    v.text_box("path",if s.largest {"Largest files"}else{full(s,s.folder)},.Fill,.Fixed(32.0),heading)
+    v.text("stats","${units(t.size)} logical     /     ${t.count} files     /     ${t.skipped} skipped",accent)
+    let status=if !s.live {"Live updates stopped. Rescan manually."}else if s.stale {"Some changes missed. Rescan manually."}else if s.last.is_empty() {"Live   /   Watching for changes"}else{"Live   /   Last change: ${s.last}"}
+    v.text_box("live",status,.Fill,.Fixed(22.0),dim)
+    v.row("controls",ui.Box{gap:8.0,align:.Center}){mut v=>
+     btn(mut v,"up","Up",.Up,false)
+     btn(mut v,"large",if s.largest {"Folders"}else{"Largest files"},.Largest,s.largest)
+     btn(mut v,"redo","Rescan",.Start(s.path.clone()),false)
+     btn(mut v,"order",if s.order==0 {"Biggest first"}else{"Smallest first"},.Order,false)
+     v.field("find","Filter by name",s.query,ui.FieldSpec{w:.Fill,h:.Fixed(32.0),style:body},|move q| .Filter(move q))
+    }
+    v.scroll("rows${s.page}",ui.Box{h:.Fill,gap:6.0,style:card}){mut v=>
+     if s.shown.is_empty() {v.text("empty","No matching entries",dim)}
+     for k in s.page..s.page+40{
+      if k>=s.shown.len(){break}
+      let ix=if s.order==0 {k}else{s.shown.len()-1-k}
+      let id=s.shown[ix].id
+      let n=s.nodes[id]
+      let width=if s.largest{s.bytes}else{t.size}
+      v.row("n$id",ui.Box{gap:12.0,align:.Center,h:.Fixed(39.0)}){mut v=>
+       let active=s.selected==id
+       let st=v.style(ui.Style{bg:.Some(color(if active{0x314c63}else{0x202e41})),hover_bg:.Some(color(0x324963)),color:.Some(color(if n.dir{0x63e7c8}else{0xebf3ff})),pad:ui.Insets.xy(9.0,7.0),radius:5.0,font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD)})
+       let label=if n.dir {"+   ${n.name}"}else{n.name.clone()}
+       v.button_box("select",label,.Fill,.Fixed(34.0),st,.Select(id))
+       bar(mut v,n.size,width,142.0,if n.dir{0x53dfbf}else{0x7fa7ff})
+       v.text_box("bytes",units(n.size),.Fixed(108.0),.Hug,body)
+      }
+     }
+    }
+    v.row("pages",ui.Box{gap:10.0,align:.Center}){mut v=>
+     if s.page>=40{btn(mut v,"prev","Previous",.Page(s.page-40),false)}
+     v.text("count","${s.shown.len()} results    /    Page ${s.page/40+1}",dim)
+     if s.page+40<s.shown.len(){btn(mut v,"next","Next",.Page(s.page+40),false)}
+    }
+    if s.selected>0{
+     let n=s.nodes[s.selected]
+     v.text_box("sel",full(s,s.selected),.Fill,.Fixed(26.0),body)
+     v.row("actions",ui.Box{gap:8.0,align:.Center}){mut v=>
+      if n.dir{btn(mut v,"open","Open folder",.Enter,true)}else{btn(mut v,"locks","Check locks",.Act(4),false)}
+      btn(mut v,"show","Show in Explorer",.Act(3),false)
+      btn(mut v,"cleanup","Recycle...",.Act(5),false)
+      if n.dir{v.text("info","${n.count} files / ${n.skipped} skipped",dim)}
+     }
+    }else{v.text("tip","Select an item to inspect it. Select a folder twice to open it.",dim)}
+   }
+   if !s.note.is_empty(){v.text_box("note",s.note,.Fill,.Fixed(34.0),accent)}
+  }
+ }
+}
+
+pub fn main() -> u8 {
+ provide { std.Unsafe } { provide { Win } { provide {std.sys.Host} {provide { ui.WindowHost } {
+ let s=State {drives:disks(),nodes:[],todo:[],shown:[],entries:[]}
+ let args=std.os.args()
+ if args.len()==1 && args[0]=="--drives" {
+  for d in s.drives {
+   std.sys.Stdio.write_out("${d.path}\t${d.total}\t${d.free}\n") catch {std.sys.IoError { .. }=>{return 3}}
+  }
+  return 0
+ }
+ if args.len()==2 && (args[0]=="--report" || args[0]=="--list" || args[0]=="--largest") {
+  let cmds:ui.Cmds<Msg> = ui.Cmds.new()
+  begin(mut s,args[1].clone(),mut cmds)
+  if !s.scanning {return 2}
+  while s.scanning {step(mut s,mut cmds)}
+  if args[0]!="--report" {
+   if args[0]=="--largest" {s.largest=true;refresh(mut s)}
+   for hit in s.shown {
+    let n=s.nodes[hit.id]
+    let kind=if n.dir {"directory"}else{"file"}
+    std.sys.Stdio.write_out("$kind\t${n.size}\t${n.count}\t${n.skipped}\t${full(s,hit.id)}\n") catch {std.sys.IoError { .. }=>{return 3}}
+   }
+   return 0
+  }
+  std.sys.Stdio.write_out("${s.bytes} bytes, ${s.files} files, ${s.nodes[0].skipped} skipped\n") catch {std.sys.IoError { .. }=>{return 3}}
+  return 0
+ }
+ if args.len()>0 && args[0].starts_with("--") {
+  std.sys.Stdio.write_out("Disk Deflator 1.0.0 | --drives | --report PATH | --list PATH | --largest PATH\n") catch {std.sys.IoError { .. }=>{return 3}}
+  return if args[0]=="--help" {0}else{2}
+ }
+ if args.len()==1 && args[0].len()>=3 {s.shortcut=args[0].clone()}
+ desktop("Disk Deflator",1120.0,740.0,move s,draw,|mut state,move msg,mut cmds| on(mut state,move msg,mut cmds))
+ }}}}
+}
+test "nested files and search" {
+ let s=State {drives:[],nodes:[],todo:[],shown:[],entries:[],path:"C:\\"}
+ s.nodes.push(Node {name:"",parent:0,dir:true,first:1})
+ s.nodes.push(Node {name:"Folder",parent:0,dir:true,first:2})
+ s.nodes.push(Node {name:"Book.TXT",parent:1,dir:false,size:2048})
+ assert full(s,2)=="C:\\Folder\\Book.TXT"
+ assert units(2048)=="2.0 KiB"
+ refresh(mut s)
+ assert s.shown[0].id==1
+ s.largest=true;s.query="txt"
+ refresh(mut s)
+ assert s.shown[0].id==2
+}
+
+// Adapted from Blood ui.app.run v0.0.26 for unified Windows chrome.
+fn desktop<S, Msg: std.Clone + std.Storable>(
+    title: str,
+    w: f32,
+    h: f32,
+    move state: S,
+    draw: |S, mut ui.View<Msg>| -> (),
+    on: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
+) -> u8 from {} needs { ui.WindowHost } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let s = move state
+    let opened = false
+    let clean = true
+    defer { if !clean { r.abort_turn() } }
+
+    while !r.should_exit() {
+        clean = false
+        r.sh.clear()
+        r.sh.window_with(ui.app.MAIN,title,ui.app.WindowSpec{kind:.Standard{initial_size:ui.Size{w:w,h:h},min:.Some(ui.Size{w:860.0,h:630.0}),toolbar:.Unified{sidebar_w:242.0}}})
+        r.reconcile_windows()
+        if !opened {
+            if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
+            opened = true
+        }
+        let pump = r.begin_pre_shell()
+        loop {
+            match move pump {
+                .Done => {
+                    if r.is_post_route() { break }
+                    if r.check_quit_after_step() { clean = true; return 0u8 }
+                    let qp = r.maybe_queue_quit()
+                    if !(qp is .Done) {
+                        pump = move qp
+                        continue
+                    }
+                    r.reconcile_wakes()
+                    r.begin_post_route()
+                    pump = r.poll_and_begin_route()
+                }
+                .Draw { slot } => {
+                    let leased = r.take_slot(slot)
+                    if move leased is .Some(lw) {
+                        defer r.restore_slot(slot, move lw)
+                        draw(s, mut lw.session.scene.draft)
+                    }
+                    pump = r.after_draw()
+                }
+                .On { slot, msg } => {
+                    let sink = r.begin_on_any(slot)
+                    on(mut s, move msg, mut sink)
+                    pump = r.end_on_any(slot, move sink)
+                }
+                .ShellChange { .. } => {
+                    pump = .Done
+                }
+            }
+        }
+        clean = true
+    }
+    0u8
+}
+
+
+test "moving an open directory retains descendants, selection and totals" {
+ let s=State {drives:[],nodes:[],todo:[],shown:[],entries:[],path:"C:\\",folder:1,selected:2}
+ s.nodes.push(Node{name:"",parent:0,dir:true,first:1,size:15,count:1})
+ s.nodes.push(Node{name:"A",parent:0,dir:true,first:2,next:3,size:15,count:1})
+ s.nodes.push(Node{name:"item",parent:1,dir:false,size:15,count:1})
+ s.nodes.push(Node{name:"B",parent:0,dir:true})
+ assert relocate(mut s,"A","B\\C")
+ assert full(s,s.selected)=="C:\\B\\C\\item"
+ assert s.nodes[3].size==15 && s.bytes==15 && s.folder==1
+ detach(mut s,3,1)
+ assert s.selected==0 && s.folder==3 && s.files==0 && s.bytes==0
+ s.largest=true
+ refresh(mut s)
+ assert s.shown.is_empty()
+}

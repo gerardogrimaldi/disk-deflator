@@ -1,0 +1,13 @@
+/.tools/
+/app/
+/portable*/
+/testdata/
+/nativeui/watch-fixture/
+/nativeui/*.png
+/nativeui/*.log
+/nativeui/pid.txt
+/*.zip
+/Build-Legacy.ps1
+/README-Legacy.md
+/Tests.cs
+/.stage-*
