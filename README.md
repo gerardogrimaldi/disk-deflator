@@ -1,6 +1,6 @@
 # Disk Deflator for Windows x64
 
-Launch Disk Deflator.exe. Choose a drive, your profile, an installation folder or another local folder. One scan runs at a time. Selecting another location replaces the scan. Stop scan discards partial results. Refresh drives updates capacity after attaching a drive.
+Launch Disk Deflator.exe. The app opens in Folders. Browse lists direct subfolders without a recursive scan. Select a name to enter it, Up to return, or Show sizes to analyze that location. Folders only filters completed results. Use Refresh to reload a browsing preview. Choose a drive, your profile, an installation folder or another local folder. One scan runs at a time. Selecting another location replaces the scan. Stop scan discards partial results. Refresh drives updates capacity after attaching a drive.
 
 After the first scan, Windows notifications update individual files and folder totals. Renames and moves within the watched tree reuse the index when Windows supplies a pair. New folders are indexed as they appear. Selecting an indexed folder reuses it. Switching to another root replaces the index. Changes can arrive after a writer closes its file. If notifications overflow or are unavailable, the window warns you. Rescan manually to recover. No periodic full scan runs. Drag the header to move the window.
 
