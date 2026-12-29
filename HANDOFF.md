@@ -67,3 +67,8 @@ After the Blood confirmation and path validation, single and batch actions use W
 ## Console-free desktop startup
 
 Build.ps1 sets the packaged PE32+ subsystem to Windows GUI after icon embedding. Keep explicit pipelines when capturing command output from the GUI executable in PowerShell. Use portable\dd.cmd for interactive CLI or MCP. Smoke.ps1 verifies the subsystem and CLI/MCP output. The local desktop shortcut now includes -WindowStyle Hidden for its PowerShell updater. Existing running console builds need to exit normally for their terminal to disappear.
+
+## Navigation regression fixes
+
+File clicks stay in Browse. Refresh preserves browsing position, and a shrinking list falls back to the last populated page. Folder, view and filter changes clear hidden checks. Paging and sorting preserve batch checks. A live move out of the current folder clears stale actions. Batch confirmation compares the current indexed IDs, paths, sizes, modification times and skipped counts with the reviewed selection before calling Windows. This is an index check, not a guarantee against external changes.
+Verified Refresh at the bottom of C drive with a file selected. Build passed ten Blood tests, lint and CLI/MCP smoke checks. Missed watcher events remain a separate issue.

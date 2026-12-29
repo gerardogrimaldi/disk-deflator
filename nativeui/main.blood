@@ -28,7 +28,7 @@ pub struct Node {
 pub struct Hit { id:u64,size:u64,modified:u64=0,name:str="",kind:str="" }
 pub struct State {
  brand:ui.ImageId=ui.ImageId.none(),
- checked:Vec<u64> = [],
+ checked:Vec<u64> = [],confirmation:Vec<str> = [],
  cached:bool=false, cache_dirty:bool=false, checkpoint:bool=false,
  dirs_changed:bool=false, queue:u64=0,dialog:u64=0,target:str="",target_id:u64=0,target_dir:bool=false,target_size:u64=0,first:u64=0,grab:f32=0.0,offset:u64=0,browsing:bool=false, preview:str="", names:Vec<PreviewEntry> = [], folders:bool=false,
  shortcut:str="", live:bool=false, stale:bool=false, last:str="", changes:Vec<str> = [], freeids:Vec<u64> = [], head:u64=0,
@@ -313,6 +313,34 @@ fn update(mut s:State,rel:str) -> bool needs { Win,std.sys.Fs } {
  }
  true
 }
+fn clamp_page(offset:u64,count:u64)->u64 {
+ if count==0 {return 0}
+ if offset<count {offset}else{((count-1)/40)*40}
+}
+fn clear_context(mut s:State){
+ s.checked.clear()
+ s.selected=0
+ s.note=""
+}
+fn reconcile_selection(mut s:State){
+ if s.selected==0 && s.checked.is_empty(){return}
+ let ids=page_ids(s)
+ let found=for id in ids {if id==s.selected {break true}}else{false}
+ if !found {s.selected=0}
+ if s.largest && !s.browsing {return}
+ let parent=if s.browsing {index_path(s,s.preview)}else{s.folder}
+ let i=s.checked.len()
+ while i>0 {
+  i-=1
+  let id=s.checked[i]
+  if id>=s.nodes.len() || s.nodes[id].parent!=parent {uncheck(mut s,id)}
+ }
+}
+fn refresh_results(mut s:State){
+ let page=s.page
+ refresh(mut s)
+ s.page=clamp_page(page,s.shown.len())
+}
 fn listen(mut s:State,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
  if s.live {
   let buf:Vec<u8> = Vec.filled(4096,0)
@@ -342,13 +370,14 @@ fn listen(mut s:State,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
  if s.head==s.changes.len(){s.changes.clear();s.head=0}
  if dirty {
   mark_index(mut s,mut cmds)
-  if s.browsing && s.dirs_changed {let path=s.preview.clone();let offset=s.offset;let first=s.first;browse(mut s,path);if offset<s.names.len(){s.offset=offset;s.first=first}}
+  if s.browsing && s.dirs_changed {let path=s.preview.clone();browse(mut s,path)}
   s.dirs_changed=false
   if s.browsing {sort_preview(mut s)}
   let selected=s.selected
   refresh(mut s)
-  if page<s.shown.len() && folder==s.folder {s.page=page}
+  if folder==s.folder {s.page=clamp_page(page,s.shown.len())}
   s.selected=selected
+  reconcile_selection(mut s)
   s.drives=disks()
  }
  if s.live || !s.changes.is_empty(){
@@ -356,13 +385,16 @@ fn listen(mut s:State,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
  }
 }
 fn browse(mut s:State,path:str) needs {std.sys.Fs}{
- if !s.browsing || path!=s.preview {s.selected=0}
- s.first=0;s.offset=0;s.preview=path.clone();s.names.clear();s.browsing=true;s.note=""
+ if !s.browsing || path!=s.preview {clear_context(mut s);s.first=0;s.offset=0}
+ s.preview=path.clone();s.names.clear();s.browsing=true;s.note=""
  let items=std.sys.Fs.list(path) catch {std.sys.IoError { .. }=>{s.note="Cannot read folder";[]}}
  for item in items {
   if item.kind==std.sys.FileKind.Dir || item.kind==std.sys.FileKind.File {let dir=item.kind==std.sys.FileKind.Dir;s.names.push(PreviewEntry{name:item.name.clone(),dir:dir,sort_name:lower(item.name),sort_kind:lower(kind_label(item.name,dir))})}
  }
  sort_preview(mut s)
+ let page=clamp_page(s.offset,s.names.len())
+ if page!=s.offset {s.offset=page;s.first=0}
+ reconcile_selection(mut s)
 }
 fn parent_path(path:str)->str {
  let i=path.len()
@@ -534,7 +566,7 @@ fn item_action(mut s:State,op:u32,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
     if op==5 && s.nodes[s.selected].skipped>0 {s.note="Incomplete scan. Cleanup disabled."}
     else {
      let rc=Win.action(op,path,size,dir)
-     if rc==1 {s.drives=disks();let p=s.nodes[s.selected].parent;let id=s.selected;detach(mut s,p,id);mark_index(mut s,mut cmds);refresh(mut s);if s.browsing {let current=s.preview.clone();browse(mut s,current)};s.note="Recycled"}
+     if rc==1 {s.drives=disks();let p=s.nodes[s.selected].parent;let id=s.selected;detach(mut s,p,id);mark_index(mut s,mut cmds);refresh_results(mut s);if s.browsing {let current=s.preview.clone();browse(mut s,current)};s.note="Recycled"}
      if rc==2 {s.note="Protected, changed or unsupported path. Check Explorer or Installed apps."}
      if rc==3 {s.note="Canceled or blocked. Use Check locks for files, then retry."}
      if rc==4 {s.note="Windows denied access. Check permissions in Explorer."}
@@ -544,6 +576,7 @@ fn item_action(mut s:State,op:u32,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
   }
 fn choose(mut s:State,path:str,mut cmds:ui.Cmds<Msg>) needs {Win}{
  if path.starts_with("\\"){s.note="Choose a local folder.";return}
+ clear_context(mut s)
  s.browsing=false
  if path==s.path && s.scanning {return}
  if !s.scanning && !s.nodes.is_empty() {
@@ -580,7 +613,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, W
    for id in s.checked {if paths.is_empty(){paths=full(s,id)}else{paths="$paths\r\n${full(s,id)}"}}
    if !paths.is_empty() && Win.copy_path(paths)==1 {s.note="Selected paths copied"}else{s.note="Clipboard unavailable"}
   }
-  .RecycleChecked=>{if !s.scanning && !s.checked.is_empty(){s.dialog=3}}
+  .RecycleChecked=>{if !s.scanning && !s.checked.is_empty(){s.confirmation=batch_snapshot(s);s.dialog=3}}
   .ItemMenu(path,id,dir)=>{
    s.target=path;s.target_dir=dir;s.target_id=id;s.dialog=1
    s.target_size=if id>0 && id<s.nodes.len(){s.nodes[id].size}else{0}
@@ -591,11 +624,16 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, W
    let id=s.target_id
    let path=s.target.clone()
    let cleanup=id>0 && id<s.nodes.len() && !s.scanning && !s.nodes[id].name.is_empty() && s.nodes[id].skipped==0 && s.nodes[id].size==s.target_size && s.nodes[id].dir==s.target_dir && full(s,id)==path
-   if mode==3 && choice==6 {recycle_selection(mut s,mut cmds)}
+   if mode==3 {
+    if choice==6 {
+     if same_batch(s){recycle_selection(mut s,mut cmds)}else{s.note="Selection changed. Review the items before deleting."}
+    }
+    s.confirmation.clear()
+   }
    else if mode==2 && choice==6 {
     if cleanup {s.selected=id;item_action(mut s,5,mut cmds)}else{s.note="Item changed. Refresh and try again."}
    }else if mode==1 {match choice {
-    1=>{if s.browsing {automatic(mut s,path,mut cmds)}else if id>0 {s.folder=id;s.largest=false;s.query="";refresh(mut s)}}
+    1=>{if s.browsing {automatic(mut s,path,mut cmds)}else if id>0 && id<s.nodes.len() && s.nodes[id].dir && full(s,id)==path {clear_context(mut s);s.folder=id;s.largest=false;s.query="";refresh(mut s)}}
     2=>{let _result=Win.action(3,path,0,0)}
     3=>{if Win.copy_path(path)==1 {s.note="Path copied"}else{s.note="Clipboard unavailable"}}
     4=>{let _result=Win.action(4,path,0,0)}
@@ -620,8 +658,8 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, W
   .Auto=>{if s.nodes.is_empty(){let path=s.preview.clone();automatic(mut s,path,mut cmds)}}
   .Inspect=>{let path=s.preview.clone();choose(mut s,path,mut cmds)}
   .Browse(path)=>automatic(mut s,path,mut cmds)
-  .Back=>{s.selected=0;s.browsing=false;s.note=""}
-  .Folders=>{s.folders=!s.folders;s.largest=false;s.query="";refresh(mut s)}
+  .Back=>{clear_context(mut s);s.browsing=false;s.note=""}
+  .Folders=>{clear_context(mut s);s.folders=!s.folders;s.largest=false;s.query="";refresh(mut s)}
   .DriveAt(i)=>{if i<s.drives.len() {let path=s.drives[i].path.clone(); choose(mut s,path,mut cmds)}}
   .Pick(k)=>{
    let buf: Vec<u8> = Vec.filled(4096,0)
@@ -635,11 +673,12 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, W
   .Stop=>{s.checked.clear();let _closed=Win.watch("");s.live=false;s.changes.clear();s.scanning=false;s.epoch+=1;s.nodes.clear();s.entries.clear();s.todo.clear();s.path="";s.note="Scan stopped";if !s.preview.is_empty(){let dir=s.preview.clone();browse(mut s,dir)}}
   .Refresh=>{s.drives=disks();if s.browsing {let path=s.preview.clone();browse(mut s,path)}}
   .Up=>{if !s.nodes.is_empty() && !s.scanning {
+   clear_context(mut s)
    if s.largest {s.largest=false} else {s.folder=s.nodes[s.folder].parent}
    s.query="";refresh(mut s)
   }}
-  .Largest=>{s.folders=false;s.largest=!s.largest;s.query="";refresh(mut s)}
-  .Filter(q)=>{s.query=move q;refresh(mut s)}
+  .Largest=>{clear_context(mut s);s.folders=false;s.largest=!s.largest;s.query="";refresh(mut s)}
+  .Filter(q)=>{clear_context(mut s);s.query=move q;refresh(mut s)}
   .Sort(column)=>{
    if s.browsing {
     s.browse_descending=if s.browse_column==column {!s.browse_descending}else{column>=2}
@@ -651,10 +690,10 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, W
   }
   .Page(p)=>{if p<s.shown.len(){s.page=p;s.selected=0}}
   .Select(i)=>{if i>0 && i<s.nodes.len() {
-   if s.selected==i && s.nodes[i].dir {s.folder=i;s.query="";refresh(mut s)}else{s.selected=i}
+   if s.selected==i && s.nodes[i].dir {clear_context(mut s);s.folder=i;s.query="";refresh(mut s)}else{s.selected=i}
    s.note=""
   }}
-  .Enter=>{if s.selected>0 && s.nodes[s.selected].dir {s.folder=s.selected;s.query="";refresh(mut s)}}
+  .Enter=>{if s.selected>0 && s.nodes[s.selected].dir {s.folder=s.selected;clear_context(mut s);s.query="";refresh(mut s)}}
   .Act(op)=>{
    if op==5 {
     let id=s.selected
@@ -666,6 +705,20 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, W
  }
 }
 
+fn batch_snapshot(s:State)->Vec<str>{
+ let items:Vec<str> = []
+ for id in s.checked {
+  let n=s.nodes[id]
+  items.push("$id/${n.modified}/${n.size}/${n.skipped}/${full(s,id)}")
+ }
+ items
+}
+fn same_batch(s:State)->bool {
+ if s.checked.is_empty() || s.confirmation.len()!=s.checked.len(){return false}
+ let items=batch_snapshot(s)
+ for i in 0..items.len(){if items[i]!=s.confirmation[i]{return false}}
+ true
+}
 fn recycle_selection(mut s:State,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
  if s.scanning || s.checked.is_empty(){return}
  let paths=""
@@ -685,7 +738,7 @@ fn recycle_selection(mut s:State,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
   s.checked.clear()
   mark_index(mut s,mut cmds)
   s.drives=disks()
-  refresh(mut s)
+  refresh_results(mut s)
   if s.browsing {let path=s.preview.clone();browse(mut s,path)}
   s.note="Selected items recycled."
  }else if result==2 {s.note="Selection includes a protected, changed, or unsupported path."}
@@ -1335,4 +1388,37 @@ test "page selection fills partial selections and keeps unrelated checks" {
  s.scanning=true
  toggle_page(mut s)
  assert s.checked.len()==1
+}
+
+test "shrinking pages stay on the last populated page" {
+ assert clamp_page(80,81)==80
+ assert clamp_page(80,80)==40
+ assert clamp_page(40,1)==0
+ assert clamp_page(40,0)==0
+}
+test "moved items leave the action bar and invalidate delete confirmation" {
+ let s=State {drives:[],nodes:[],todo:[],shown:[],entries:[],path:"C:\\",selected:1}
+ s.nodes.push(Node{name:"",parent:0,dir:true,first:1,size:15,count:1})
+ s.nodes.push(Node{name:"item",parent:0,dir:false,next:2,size:15,count:1})
+ s.nodes.push(Node{name:"B",parent:0,dir:true})
+ s.checked.push(1)
+ s.confirmation=batch_snapshot(s)
+ assert same_batch(s)
+ assert relocate(mut s,"item","B\\item")
+ assert !same_batch(s)
+ refresh(mut s)
+ s.selected=1
+ reconcile_selection(mut s)
+ assert s.selected==0 && s.checked.is_empty()
+}
+test "browser selection and view stay stable until leaving the folder" {
+ let s=State {drives:[],nodes:[],todo:[],shown:[],entries:[],path:"C:\\",selected:1,preview:"C:\\",browsing:true}
+ s.nodes.push(Node{name:"",parent:0,dir:true,first:1})
+ s.nodes.push(Node{name:"example",parent:0,dir:false})
+ s.names.push(PreviewEntry{name:"example",dir:false,sort_name:"example",sort_kind:"file"})
+ s.checked.push(1)
+ reconcile_selection(mut s)
+ assert s.browsing && s.selected==1 && s.checked.len()==1
+ clear_context(mut s)
+ assert s.selected==0 && s.checked.is_empty()
 }
