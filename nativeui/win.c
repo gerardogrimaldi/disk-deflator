@@ -204,3 +204,72 @@ uint32_t dd_copy_path(const char *text, size_t length) {
     if (!copied) GlobalFree(data);
     return copied;
 }
+
+uint32_t dd_item_menu(uint32_t flags) {
+    HWND window = GetActiveWindow();
+    if (!window) return 0;
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return 0;
+    if (flags & 1) AppendMenuW(menu, MF_STRING, 1, L"Open folder");
+    AppendMenuW(menu, MF_STRING, 2, L"Show in Explorer");
+    AppendMenuW(menu, MF_STRING, 3, L"Copy path");
+    if (!(flags & 1)) AppendMenuW(menu, MF_STRING, 4, L"Check locks");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu, MF_STRING | ((flags & 2) ? MF_ENABLED : MF_GRAYED), 5, L"Move to Recycle Bin...");
+    POINT point;
+    UINT action = 0;
+    if (GetCursorPos(&point)) {
+        action = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+            point.x, point.y, window, NULL);
+    }
+    DestroyMenu(menu);
+    return action;
+}
+
+#include <stdlib.h>
+
+static BOOL validate_recycle_batch(wchar_t *paths, const uint64_t *metadata, size_t count) {
+    wchar_t *item = paths;
+    for (size_t i = 0; i < count; ++i) {
+        if (!safe(item, metadata[i*2], metadata[i*2+1] != 0)) return FALSE;
+        item += wcslen(item) + 1;
+    }
+    return TRUE;
+}
+
+uint32_t dd_recycle_batch(const char *paths, size_t length, const uint64_t *metadata, size_t fields) {
+    if (!fields || fields % 2 || fields > 20000 || length > 4000000) return 2;
+    size_t count = fields / 2;
+    wchar_t *items = calloc(count * MAX_PATH + 1, sizeof(wchar_t));
+    if (!items) return 2;
+    uint32_t result = 2;
+    wchar_t *item = items;
+    size_t start = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (start >= length) goto done;
+        const char *end = memchr(paths+start, '\n', length-start);
+        if (!end || !convert(paths+start, (size_t)(end-paths-start), item)) goto done;
+        item += wcslen(item) + 1;
+        start = (size_t)(end-paths) + 1;
+    }
+    if (start != length || !validate_recycle_batch(items, metadata, count)) goto done;
+
+    HWND window = GetActiveWindow();
+    wchar_t message[280];
+    swprintf_s(message, 280, L"Move %zu selected items to the Recycle Bin?\n\n"
+        L"Selected folders include all their contents. Cancel if Windows offers permanent deletion.", count);
+    if (MessageBoxW(window, message, L"Disk Deflator", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) {
+        result = 0;
+        goto done;
+    }
+    if (!validate_recycle_batch(items, metadata, count)) goto done;
+    SHFILEOPSTRUCTW request = {0};
+    request.hwnd = window;
+    request.wFunc = FO_DELETE;
+    request.pFrom = items;
+    request.fFlags = FOF_ALLOWUNDO;
+    result = SHFileOperationW(&request) || request.fAnyOperationsAborted ? 3 : 1;
+done:
+    free(items);
+    return result;
+}
