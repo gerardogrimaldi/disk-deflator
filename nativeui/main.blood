@@ -34,14 +34,14 @@ pub struct State {
  shortcut:str="", live:bool=false, stale:bool=false, last:str="", changes:Vec<str> = [], freeids:Vec<u64> = [], head:u64=0,
  drives: Vec<Drive>, nodes: Vec<Node>, todo: Vec<u64>, shown: Vec<Hit>,
  entries: Vec<std.sys.DirEntry>, cursor: u64 = 0, active: u64 = 0,
- path: str = "", note: str = "", query: str = "",
+ path: str = "", note: str = "", toast:str="", toast_id:u64=0, query: str = "",
  folder: u64 = 0, selected: u64 = 0, page: u64 = 0,
  scanning: bool = false, largest: bool = false, sort_column:u64=2, descending:bool=true, browse_column:u64=0, browse_descending:bool=false,
  epoch: u64 = 0, bytes: u64 = 0, files: u64 = 0
 }
 
 pub enum Msg {
- Check(u64), TogglePage, ClearChecked, CopyChecked, RecycleChecked, Choice(u64), ItemMenu(str,u64,bool), CopyPath(str), FileAt(u64), Checkpoint(u64), Slide(u64,f32),More(u64),Auto, Inspect, Browse(str), Back, Folders, DriveAt(u64), Pick(u32), Start(str), Tick(u64), Poll(u64), Stop, Up, Largest, Sort(u64), Page(u64),
+ DismissToast(u64), Check(u64), TogglePage, ClearChecked, CopyChecked, RecycleChecked, Choice(u64), ItemMenu(str,u64,bool), CopyPath(str), FileAt(u64), Checkpoint(u64), Slide(u64,f32),More(u64),Auto, Inspect, Browse(str), Back, Folders, DriveAt(u64), Pick(u32), Start(str), Tick(u64), Poll(u64), Stop, Up, Largest, Sort(u64), Page(u64),
  Select(u64), Enter, Filter(str), Act(u32), Refresh
 }
 fn disks() -> Vec<Drive> needs { Win } {
@@ -566,7 +566,7 @@ fn item_action(mut s:State,op:u32,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
     if op==5 && s.nodes[s.selected].skipped>0 {s.note="Incomplete scan. Cleanup disabled."}
     else {
      let rc=Win.action(op,path,size,dir)
-     if rc==1 {s.drives=disks();let p=s.nodes[s.selected].parent;let id=s.selected;detach(mut s,p,id);mark_index(mut s,mut cmds);refresh_results(mut s);if s.browsing {let current=s.preview.clone();browse(mut s,current)};s.note="Recycled"}
+     if rc==1 {s.drives=disks();let p=s.nodes[s.selected].parent;let id=s.selected;detach(mut s,p,id);mark_index(mut s,mut cmds);refresh_results(mut s);if s.browsing {let current=s.preview.clone();browse(mut s,current)};s.note="Moved to Recycle Bin"}
      if rc==2 {s.note="Protected, changed or unsupported path. Check Explorer or Installed apps."}
      if rc==3 {s.note="Canceled or blocked. Use Check locks for files, then retry."}
      if rc==4 {s.note="Windows denied access. Check permissions in Explorer."}
@@ -589,8 +589,22 @@ fn choose(mut s:State,path:str,mut cmds:ui.Cmds<Msg>) needs {Win}{
  load_or_scan(mut s,path,mut cmds)
 }
 fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Win } {
+ handle(mut s,move msg,mut cmds)
+ if !s.note.is_empty(){
+  s.toast=s.note.clone()
+  s.note=""
+  s.toast_id+=1
+  let delay:i64=if success_notice(s.toast){3200}else{8500}
+  cmds.after(std.time.millis(delay),Msg.DismissToast(s.toast_id))
+ }
+}
+fn success_notice(message:str)->bool {
+ message=="Moved to Recycle Bin" || message=="Path copied" || message=="Selected paths copied"
+}
+fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Win } {
  if s.dialog!=0 {
   match msg {
+   .DismissToast(_)=>{}
    .Choice(_)=>{}
    .Tick(_)=>{}
    .Poll(_)=>{}
@@ -599,6 +613,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, W
   }
  }
  match move msg {
+  .DismissToast(id)=>{if id==s.toast_id {s.toast=""}}
   .TogglePage=>{
    toggle_page(mut s)
   }
@@ -740,7 +755,7 @@ fn recycle_selection(mut s:State,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
   s.drives=disks()
   refresh_results(mut s)
   if s.browsing {let path=s.preview.clone();browse(mut s,path)}
-  s.note="Selected items recycled."
+  s.note="Moved to Recycle Bin"
  }else if result==2 {s.note="Selection includes a protected, changed, or unsupported path."}
  else if result>=3 {
   s.stale=true
@@ -941,6 +956,27 @@ fn bar(mut v:ui.View<Msg>,amt:u64,total:u64,width:f32,tint:u32){
 fn draw(s: State, mut v: ui.View<Msg>) {
  v.stack("window",ui.Box{w:.Fill,h:.Fill}){mut v=>
   workspace(s,mut v)
+  if !s.toast.is_empty() && s.dialog==0 {
+   let ok=success_notice(s.toast)
+   let tint=if ok{0x62edc5}else{0xffba7c}
+   v.col("notifications",ui.Box{w:.Fill,h:.Fill,align:.End,justify:.End,style:v.style(ui.Style{pad:ui.Insets{right:18.0,bottom:56.0}})}){mut v=>
+    v.row("notice${s.toast_id}",ui.Box{w:.Hug,gap:10.0,align:.Center,style:v.style(ui.Style{
+     bg:.Some(color(if ok{0x15332f}else{0x30272a})),border:.Some(color(if ok{0x316258}else{0x735344})),
+     border_w:1.0,radius:11.0,pad:ui.Insets{left:15.0,right:8.0,top:10.0,bottom:10.0}
+    })}){mut v=>
+     v.system_symbol_styled("status",if ok{"checkmark.circle"}else{"info.circle"},21.0,18.0,2,.Color{color:color(tint)},v.style(ui.Style{}))
+     let label=font(mut v,0xf0f7fa,14.0)
+     if ok {v.text("message",s.toast,label)}else{v.text_box("message",s.toast,.Fixed(325.0),.Hug,label)}
+     v.stack("close",ui.Box{w:.Fixed(26.0),h:.Fixed(26.0)}){mut v=>
+      v.button_box("dismiss","",.Fill,.Fill,v.style(ui.Style{bg:.Some(ui.Color.clear()),hover_bg:.Some(color(0x405462)),radius:6.0}),.DismissToast(s.toast_id))
+      v.row("mark",ui.Box{w:.Fill,h:.Fill,align:.Center,justify:.Center}){mut v=>
+       v.decorative()
+       v.system_symbol_styled("x","xmark",16.0,11.0,2,.Color{color:color(0xb6cacf)},v.style(ui.Style{}))
+      }
+     }
+    }
+   }
+  }
   if s.dialog!=0 {
    let shade=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0x030914,0.66))})
    v.button_box("dismiss","",.Fill,.Fill,shade,.Choice(0))
@@ -1047,8 +1083,7 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
     }
     columns(mut v,s,s.browse_column,s.browse_descending)
     let reserved=if s.checked.is_empty(){0.0}else{46.0}
-    let notice=if s.note.is_empty(){0.0}else{26.0}
-    let room=v.height()-211.0-reserved-notice-if s.preview.len()>3{35.0}else{0.0}
+    let room=v.height()-211.0-reserved-if s.preview.len()>3{35.0}else{0.0}
     let visible=if room>38.0{(room/38.0).to_u64()}else{1}
     let end=if s.offset+40<s.names.len(){s.offset+40}else{s.names.len()}
     let limit=if end>s.offset+visible{end-s.offset-visible}else{0}
@@ -1176,7 +1211,6 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
     }
    }
    selection_controls(mut v,s,body)
-   if !s.note.is_empty(){v.text_box("note",s.note,.Fill,.Fixed(26.0),accent)}
   }
  }
  navigation_bar(mut v,s,body,dim)
