@@ -1,5 +1,11 @@
 # Disk Deflator handoff
 
+## 2026-12-29 merge
+
+Local main now includes ui/clean-navigator through ca84efc by fast-forward. The source matches the tested 1.0.7 portable build. The branch remains available. No push or release was made during the merge.
+
+Next QA should use disposable files to verify single and batch recycling and recovery. Check long paths, narrow windows, multiple drives and scrolling across page boundaries. The previous UI tests stopped at Cancel.
+
 Disk Deflator 1.0.7 is a portable Windows x64 disk analyzer. Launch from the desktop shortcut or run `portable\dd.cmd`. Both entry points check the authenticated private GitHub release before launching. Run `portable\Disk Deflator.exe` for offline use.
 
 Primary source is `nativeui/main.blood`. Keep the GUI and scanner in Blood. Windows API glue lives in `nativeui/win.c` and `nativeui/cache.c`. The application uses Blood's unified title bar. Preserve keyboard navigation and test at 150% scaling.
@@ -34,11 +40,11 @@ GitHub repository gerardogrimaldi/disk-deflator is private. Use gh authenticated
 
 MCP uses PowerShell stdio. Preserve the explicit read-only allowlist and keep diagnostic text off stdout. No deletion, process termination or elevation via MCP. See README.md for client config.
 
-## UI branch ui/clean-navigator
+## Integrated navigator
 
-Base d0bf3f6 on local main preserves the prior sidebar. The branch keeps version 1.0.7 for preview. Run the portable executable directly. Sidebar actions use flat resting backgrounds, hover feedback and a single mint primary action. Folder and document symbols distinguish file types. Tighter rows and a path icon keep navigation compact. Logic, cache format and CLI are unchanged.
+Commit d0bf3f6 preserves the prior sidebar. Run the portable executable directly. Sidebar actions use flat resting backgrounds, hover feedback and a single mint primary action. Folder and document symbols distinguish file types. Tighter rows and a path icon keep navigation compact. The cache format and CLI are unchanged.
 
-Verified the running portable build at 1680 x 1110 with cached C drive data, live watching, folder rows, path bar and app icon. Six tests, lint, check and CLI/MCP smoke passed. If packaging fails during Replace, close old preview instances before rebuilding. Still check multiple volumes, long names and narrow windows interactively. No remote push or release for this preview.
+Verified the running portable build at 1680 x 1110 with cached C drive data, live watching, folder rows, path bar and app icon. Six tests, lint, check and CLI/MCP smoke passed. If packaging fails during Replace, close old preview instances before rebuilding. Still check multiple volumes, long names and narrow windows interactively.
 
 ## Docked browser and themed actions
 
