@@ -18,8 +18,8 @@ extern service Win {
  fn action(op: u32, path: [u8], size: u64, folder: u32) -> u32 = "dd_action";
 }
 
-pub struct PreviewEntry {name:str,dir:bool,sort_name:str,sort_kind:str,size:u64=0,modified:u64=0}
-pub struct Drive { path: str, total: u64, free: u64 }
+pub struct PreviewEntry {node:u64=0,name:str,dir:bool,sort_name:str,sort_kind:str,size:u64=0,modified:u64=0}
+pub struct Drive { token:u64=0, removable:bool=false, path: str, total: u64, free: u64 }
 pub struct Node {
  modified:u64=0, name: str, parent: u64, dir: bool,
  size: u64 = 0, count: u64 = 0, skipped: u64 = 0,
@@ -30,9 +30,9 @@ pub struct State {
  brand:ui.ImageId=ui.ImageId.none(),
  checked:Vec<u64> = [],confirmation:Vec<str> = [],
  cached:bool=false, cache_dirty:bool=false, checkpoint:bool=false,
- dirs_changed:bool=false, queue:u64=0,dialog:u64=0,target:str="",target_id:u64=0,target_dir:bool=false,target_size:u64=0,first:u64=0,grab:f32=0.0,offset:u64=0,browsing:bool=false, preview:str="", names:Vec<PreviewEntry> = [], folders:bool=false,
+ dirs_changed:bool=false, queue:u64=0,dialog:u64=0,target:str="",target_id:u64=0,target_dir:bool=false,target_size:u64=0,first:u64=0,grab:f32=0.0,offset:u64=0,browsing:bool=false, preview:str="", listing:Vec<PreviewEntry> = [], names:Vec<PreviewEntry> = [], folders:bool=false,
  shortcut:str="", live:bool=false, stale:bool=false, last:str="", changes:Vec<str> = [], freeids:Vec<u64> = [], head:u64=0,
- drives: Vec<Drive>, nodes: Vec<Node>, todo: Vec<u64>, shown: Vec<Hit>,
+ volume:u64=0,drive_page:u64=0,drives: Vec<Drive>, nodes: Vec<Node>, todo: Vec<u64>, shown: Vec<Hit>,
  entries: Vec<std.sys.DirEntry>, cursor: u64 = 0, active: u64 = 0,
  path: str = "", note: str = "", toast:str="", toast_id:u64=0, issue:u32=0, blocked_path:str="", blocked_id:u64=0, query: str = "",
  folder: u64 = 0, selected: u64 = 0, page: u64 = 0,
@@ -41,7 +41,7 @@ pub struct State {
 }
 
 pub enum Msg {
- DismissToast(u64), Remedy(u32), Check(u64), TogglePage, ClearChecked, CopyChecked, RecycleChecked, Choice(u64), ItemMenu(str,u64,bool), CopyPath(str), FileAt(u64), Checkpoint(u64), Slide(u64,f32),More(u64),Auto, Inspect, Browse(str), RefreshDrives, Back, Folders, DriveAt(u64), Pick(u32), Start(str), Tick(u64), Poll(u64), Stop, Up, Largest, Sort(u64), Page(u64),
+ DismissToast(u64), Remedy(u32), Check(u64), TogglePage, ClearChecked, CopyChecked, RecycleChecked, Choice(u64), ItemMenu(str,u64,bool), CopyPath(str), FileAt(u64), Checkpoint(u64), Slide(u64,f32),More(u64),Auto, Browse(str), RefreshDrives, Folders, DriveAt(str,u64), DriveWatch, DrivePage(u64), Pick(u32), Start(str), Tick(u64), Poll(u64), Stop, Up, Largest, Sort(u64), Page(u64),
  Select(u64), Enter, Filter(str), Act(u32), Refresh
 }
 fn disks() -> Vec<Drive> needs { Win } {
@@ -52,10 +52,44 @@ fn disks() -> Vec<Drive> needs { Win } {
   let total = Win.space(c,0)
   if total>0 {
    let name = letters[i..i+1]
-   result.push(Drive {path: "$name:\\", total: total, free: Win.space(c,1)})
+   let free=Win.space(c,1)
+   let token=Win.space(c,2)
+   if free<=total && token>0 {result.push(Drive {path: "$name:\\", total:total,free:free,token:token,removable:Win.space(c,3)==2})}
   }
  }
  result
+}
+fn volume_token(path:str)->u64 needs {Win}{
+ if path.len()<3 || path.byte(1)!=58 {return 0}
+ let c=path.byte(0).to_u32()
+ Win.space(if c>=97 && c<=122 {c-32}else{c},2)
+}
+fn disconnected(s:State,drives:Vec<Drive>)->bool{
+ if s.volume==0 {return false}
+ let path=if s.path.is_empty(){s.preview.clone()}else{s.path.clone()}
+ if path.len()<3 {return true}
+ let root=lower(path[0..3])
+ for d in drives {if lower(d.path)==root {return d.token!=s.volume}}
+ true
+}
+fn reset_volume(mut s:State){
+ let brand=s.brand
+ let drives=s.drives.clone()
+ let epoch=s.epoch+1
+ let toast_id=s.toast_id
+ s=State {drives:move drives,nodes:[],todo:[],shown:[],entries:[],brand:brand,epoch:epoch,toast_id:toast_id}
+ s.note="Drive disconnected or replaced. Choose a drive to continue."
+}
+fn detect_drives(mut s:State) needs {Win}{
+ let next=disks()
+ let lost=disconnected(s,next)
+ for d in next {
+  let new_drive=for old in s.drives {if old.path==d.path && old.token==d.token {break false}}else{true}
+  if new_drive && !lost && s.issue==0 {s.note="Drive ${d.path} connected"}
+ }
+ s.drives=move next
+ if s.drive_page>=s.drives.len(){s.drive_page=0}
+ if lost {let _closed=Win.watch("");reset_volume(mut s)}
 }
 fn units(n: u64) -> str {
  let names = ["B","KiB","MiB","GiB","TiB","PiB"]
@@ -63,7 +97,8 @@ fn units(n: u64) -> str {
  let base: u64 = 1
  while k<5 && n/base>=1024 { k+=1; base*=1024 }
  if k==0 { return "$n B" }
- "${n/base}.${n%base*10/base} ${names[k]}"
+ let tenths=n/base*10+(n%base*10+base/2)/base
+ "${tenths/10}.${tenths%10} ${names[k]}"
 }
 fn full(s: State, id: u64) -> str {
  let j=id
@@ -121,13 +156,13 @@ fn scan_destination(mut s:State,path:str){
  if s.path==path && !s.nodes.is_empty() {
   if s.browsing {return}
   s.preview=full(s,s.folder)
-  s.names.clear()
+  s.names.clear();s.listing.clear()
   s.first=0;s.offset=0
   return
  }
  s.browsing=false
  s.preview=path.clone()
- s.names.clear()
+ s.names.clear();s.listing.clear()
  s.first=0
  s.offset=0
 }
@@ -141,6 +176,7 @@ fn begin(mut s: State, path: str, mut cmds: ui.Cmds<Msg>) needs {Win} {
  s.changes.clear();s.freeids.clear();s.head=0;s.last="";s.stale=false;s.live=Win.watch(path)==1
  s.epoch+=1
  s.path=path.clone()
+ s.volume=volume_token(path)
  s.bytes=0;s.files=0;s.folder=0;s.selected=0;s.page=0
  s.nodes.clear();s.todo.clear();s.shown.clear();s.entries.clear();s.cursor=0;s.active=0
  s.nodes.push(Node {name:"",parent:0,dir:true,pending:1})
@@ -344,7 +380,7 @@ fn reconcile_selection(mut s:State){
  let ids=page_ids(s)
  let found=for id in ids {if id==s.selected {break true}}else{false}
  if !found {s.selected=0}
- if s.largest && !s.browsing {return}
+ if s.largest {return}
  let parent=if s.browsing {index_path(s,s.preview)}else{s.folder}
  let i=s.checked.len()
  while i>0 {
@@ -387,15 +423,14 @@ fn listen(mut s:State,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
  if s.head==s.changes.len(){s.changes.clear();s.head=0}
  if dirty {
   mark_index(mut s,mut cmds)
-  if s.browsing && s.dirs_changed {let path=s.preview.clone();browse(mut s,path)}
-  s.dirs_changed=false
-  if s.browsing {sort_preview(mut s)}
   let selected=s.selected
-  refresh(mut s)
+  if !s.browsing || s.largest {refresh(mut s)}
+  if s.browsing && s.dirs_changed {let path=s.preview.clone();browse(mut s,path)}
+  else if s.browsing && (s.largest || s.browse_column>=2) {sort_preview(mut s);s.offset=clamp_page(s.offset,s.names.len())}
+  s.dirs_changed=false
   if folder==s.folder {s.page=clamp_page(page,s.shown.len())}
   s.selected=selected
   reconcile_selection(mut s)
-  s.drives=disks()
  }
  if s.live || !s.changes.is_empty(){
   cmds.after(std.time.millis(if s.changes.is_empty(){350}else{10}),Msg.Poll(s.epoch))
@@ -403,11 +438,11 @@ fn listen(mut s:State,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
 }
 fn browse(mut s:State,path:str) needs {std.sys.Fs}{
  if !s.browsing || path!=s.preview {clear_context(mut s)}
- if path!=s.preview {s.first=0;s.offset=0}
- s.preview=path.clone();s.names.clear();s.browsing=true;s.note=""
+ if path!=s.preview {s.first=0;s.offset=0;s.query="";s.folders=false;s.largest=false}
+ s.preview=path.clone();s.names.clear();s.listing.clear();s.browsing=true;s.note=""
  let items=std.sys.Fs.list(path) catch {std.sys.IoError { .. }=>{s.note="Cannot read folder";[]}}
  for item in items {
-  if item.kind==std.sys.FileKind.Dir || item.kind==std.sys.FileKind.File {let dir=item.kind==std.sys.FileKind.Dir;s.names.push(PreviewEntry{name:item.name.clone(),dir:dir,sort_name:lower(item.name),sort_kind:lower(kind_label(item.name,dir))})}
+  if item.kind==std.sys.FileKind.Dir || item.kind==std.sys.FileKind.File {let dir=item.kind==std.sys.FileKind.Dir;s.listing.push(PreviewEntry{name:item.name.clone(),dir:dir,sort_name:lower(item.name),sort_kind:lower(kind_label(item.name,dir))})}
  }
  sort_preview(mut s)
  let page=clamp_page(s.offset,s.names.len())
@@ -430,8 +465,10 @@ fn index_path(s:State,path:str)->u64 {
 }
 fn automatic(mut s:State,path:str,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
  if path.is_empty(){return}
+ if volume_token(path)==0 {s.note="Drive unavailable. Choose another drive.";return}
  let prefix=if s.path.ends_with("\\"){s.path.clone()}else{"${s.path}\\"}
  if s.path.is_empty() || (s.path!=path && !path.starts_with(prefix)) {load_or_scan(mut s,path,mut cmds)}
+ else if s.largest {s.largest=false;s.query="";s.offset=0;s.first=0;clear_context(mut s)}
  browse(mut s,path)
  if s.scanning {
   let id=index_path(s,path)
@@ -447,6 +484,7 @@ pub struct CacheRow { id:u64, parent:u64 }
 
 fn save_index(s:State)->bool needs {Win} {
  if !s.cache_dirty || s.scanning || s.nodes.is_empty() || s.stale || !s.changes.is_empty() {return false}
+ if s.volume==0 || volume_token(s.path)!=s.volume {return false}
  if Win.cache_open(s.path,1)==0 {return false}
  let rows:Vec<CacheRow> = [CacheRow{id:0,parent:0}]
  let i:u64=0
@@ -506,13 +544,13 @@ fn load_or_scan(mut s:State,path:str,mut cmds:ui.Cmds<Msg>) needs {Win}{
  let nodes=restore_index(path)
  if nodes.is_empty() {begin(mut s,path,mut cmds);return}
  save_index(s)
- s.epoch+=1;s.scanning=false;s.path=path.clone()
+ s.epoch+=1;s.scanning=false;s.path=path.clone();s.volume=volume_token(path)
  s.nodes=move nodes;s.bytes=s.nodes[0].size;s.files=s.nodes[0].count
  s.folder=0;s.largest=false;s.folders=false;s.browsing=false;s.query=""
  s.entries.clear();s.todo.clear();s.changes.clear();s.freeids.clear();s.head=0
  s.checked.clear()
  s.cached=true;s.cache_dirty=false;s.checkpoint=false;s.stale=false;s.live=watching;s.last=""
- s.preview=path.clone();s.names.clear();s.first=0;s.offset=0
+ s.preview=path.clone();s.names.clear();s.listing.clear();s.first=0;s.offset=0
  refresh(mut s)
  if watching {cmds.after(std.time.millis(1),Msg.Poll(s.epoch))}
 }
@@ -535,9 +573,23 @@ fn ordered(order:std.Ordering,descending:bool,a:str,b:str)->std.Ordering {
  if order==.Less {.Greater}else{.Less}
 }
 fn sort_preview(mut s:State) {
+ s.names.clear()
+ if s.largest {
+  for hit in s.shown {
+   let n=s.nodes[hit.id]
+   if !n.dir && !n.name.is_empty(){
+    s.names.push(PreviewEntry{node:hit.id,name:n.name.clone(),dir:false,sort_name:hit.name.clone(),sort_kind:hit.kind.clone(),modified:n.modified,size:n.size})
+   }
+  }
+ }else{
+  let query=lower(s.query)
+  for item in s.listing {
+   if (!s.folders || item.dir) && (query.is_empty() || item.sort_name.contains(query)){s.names.push(item.clone())}
+  }
+ }
  let column=s.browse_column
  let descending=s.browse_descending
- if column>=2 && !s.nodes.is_empty() {
+ if !s.largest && column>=2 && !s.nodes.is_empty() {
   let parent=index_path(s,s.preview)
   if parent>0 || s.path==s.preview {
    for i in 0..s.names.len(){
@@ -612,19 +664,22 @@ fn item_action(mut s:State,op:u32,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
     }
    }
   }
-fn choose(mut s:State,path:str,mut cmds:ui.Cmds<Msg>) needs {Win}{
- if path.starts_with("\\"){s.note="Choose a local folder.";return}
+fn update_filter(mut s:State){
  clear_context(mut s)
- s.browsing=false
- if s.scanning && (path==s.path || path.starts_with(if s.path.ends_with("\\"){s.path.clone()}else{"${s.path}\\"})) {s.preview=path.clone();return}
- if !s.scanning && !s.nodes.is_empty() {
-  let prefix=if s.path.ends_with("\\"){s.path.clone()}else{"${s.path}\\"}
-  let id=if path.starts_with(prefix) && path.len()>prefix.len(){locate(s,path[prefix.len()..path.len()])}else{0}
-  if path==s.path || (id>0 && s.nodes[id].dir){
-   s.folder=id;s.largest=false;s.query="";s.note="";refresh(mut s);return
-  }
- }
- load_or_scan(mut s,path,mut cmds)
+ s.offset=0;s.first=0
+ if s.largest {refresh(mut s)}
+ sort_preview(mut s)
+}
+fn scan_in_browser(mut s:State,path:str,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
+ if path.len()<3 || path.starts_with("\\"){return}
+ if volume_token(path)==0 {s.note="Drive unavailable. Choose another drive.";return}
+ let destination=if s.browsing && path==s.path {s.preview.clone()}else{path.clone()}
+ begin(mut s,path,mut cmds)
+ browse(mut s,destination)
+}
+fn removable(s:State)->bool{
+ for d in s.drives {if d.token==s.volume && d.removable {return true}}
+ false
 }
 fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Win } {
  handle(mut s,move msg,mut cmds)
@@ -638,13 +693,31 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, W
  }
 }
 fn success_notice(message:str)->bool {
- message=="Moved to Recycle Bin" || message=="Path copied" || message=="Selected paths copied"
+ message.starts_with("Drive ") && message.ends_with(" connected") || message=="Moved to Recycle Bin" || message=="Path copied" || message=="Selected paths copied"
 }
 fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Win } {
+ if s.volume!=0 && !s.path.is_empty() {
+  let verify=match msg {
+   .Choice(_)=>true
+   .Remedy(_)=>true
+   .Pick(_)=>true
+   .Stop=>true
+   .Act(_)=>true
+   .RecycleChecked=>true
+
+   .Browse(_)=>true
+   .DriveAt(_,_)=>true
+   .Start(_)=>true
+   .Refresh=>true
+   _=>false
+  }
+  if verify && volume_token(s.path)!=s.volume {detect_drives(mut s);return}
+ }
  if s.dialog!=0 {
   match msg {
    .DismissToast(_)=>{}
    .Choice(_)=>{}
+   .DriveWatch=>{}
    .Tick(_)=>{}
    .Poll(_)=>{}
    .Checkpoint(_)=>{}
@@ -661,7 +734,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
      if id>0 && id<s.nodes.len() && full(s,id)==s.blocked_path {uncheck(mut s,id)}
     }else if op==8 {
      let root=s.path.clone()
-     if !s.scanning && !root.is_empty(){begin(mut s,root,mut cmds)}
+     if !s.scanning && !root.is_empty(){scan_in_browser(mut s,root,mut cmds)}
     }else if op<=3 {let _result=Win.action(op,s.blocked_path,0,0)}
     s.issue=0
    }
@@ -723,16 +796,13 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
   }
   .Slide(n,g)=>{s.first=n;s.grab=g}
   .More(n)=>{if n<s.names.len(){s.offset=n;s.first=0;s.selected=0}}
-  .Auto=>{if s.nodes.is_empty(){let path=s.preview.clone();automatic(mut s,path,mut cmds)}}
-  .Inspect=>{
-   let path=s.preview.clone()
-   if !s.nodes.is_empty() && (path==s.path || index_path(s,path)>0) {choose(mut s,path,mut cmds)}
-   else{load_or_scan(mut s,path,mut cmds);browse(mut s,path)}
-  }
+  .DrivePage(index)=>{if index<s.drives.len(){s.drive_page=index}}
+  .DriveWatch=>{detect_drives(mut s);cmds.after(std.time.millis(2000),Msg.DriveWatch)}
+  .Auto=>{cmds.after(std.time.millis(2000),Msg.DriveWatch);if s.nodes.is_empty(){let path=s.preview.clone();automatic(mut s,path,mut cmds)}}
   .Browse(path)=>automatic(mut s,path,mut cmds)
-  .Back=>{clear_context(mut s);s.browsing=false;s.note=""}
-  .Folders=>{clear_context(mut s);s.folders=!s.folders;s.largest=false;s.query="";refresh(mut s)}
-  .DriveAt(i)=>{if i<s.drives.len() {let path=s.drives[i].path.clone(); choose(mut s,path,mut cmds)}}
+
+  .Folders=>{s.folders=!s.folders;s.largest=false;update_filter(mut s)}
+  .DriveAt(path,token)=>{if volume_token(path)==token {if !s.scanning || path!=s.path {scan_in_browser(mut s,path,mut cmds)}}else{detect_drives(mut s)}}
   .Pick(k)=>{
    let buf: Vec<u8> = Vec.filled(4096,0)
    let len=Win.pick(k,mut buf.items.slice_mut(0,4096))
@@ -742,19 +812,24 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
     else{automatic(mut s,path,mut cmds)}
    }
   }
-  .Start(path)=>begin(mut s,path,mut cmds)
-  .Tick(epoch)=>{if epoch==s.epoch && s.scanning {step(mut s,mut cmds);listen(mut s,mut cmds);if !s.scanning {mark_index(mut s,mut cmds)}}}
+  .Start(path)=>scan_in_browser(mut s,path,mut cmds)
+  .Tick(epoch)=>{if epoch==s.epoch && s.scanning {
+   step(mut s,mut cmds)
+   if !s.scanning && volume_token(s.path)!=s.volume {detect_drives(mut s);return}
+   listen(mut s,mut cmds)
+   if !s.scanning {mark_index(mut s,mut cmds)}
+  }}
   .Poll(epoch)=>{if epoch==s.epoch && !s.scanning {listen(mut s,mut cmds)}}
   .Stop=>{s.checked.clear();let _closed=Win.watch("");s.live=false;s.changes.clear();s.scanning=false;s.epoch+=1;s.nodes.clear();s.entries.clear();s.todo.clear();s.path="";s.stale=false;s.cached=false;s.shown.clear();s.folder=0;s.page=0;s.selected=0;if !s.preview.is_empty(){let dir=s.preview.clone();browse(mut s,dir)};s.note="Scan stopped"}
-  .RefreshDrives=>{s.drives=disks()}
+  .RefreshDrives=>detect_drives(mut s)
   .Refresh=>{if s.browsing {let path=s.preview.clone();browse(mut s,path)}}
   .Up=>{if !s.nodes.is_empty() && !s.scanning {
    clear_context(mut s)
    if s.largest {s.largest=false} else {s.folder=s.nodes[s.folder].parent}
    s.query="";refresh(mut s)
   }}
-  .Largest=>{clear_context(mut s);s.folders=false;s.largest=!s.largest;s.query="";refresh(mut s)}
-  .Filter(q)=>{clear_context(mut s);s.query=move q;refresh(mut s)}
+  .Largest=>{s.folders=false;s.largest=!s.largest;if s.largest {s.browse_column=2;s.browse_descending=true};update_filter(mut s)}
+  .Filter(q)=>{s.query=move q;update_filter(mut s)}
   .Sort(column)=>{
    if s.browsing {
     s.browse_descending=if s.browse_column==column {!s.browse_descending}else{column>=2}
@@ -825,7 +900,7 @@ fn recycle_selection(mut s:State,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
  }
 }
 fn sidebar_button(mut v:ui.View<Msg>,key:str,label:str,move msg:Msg,symbol:str,tint:u32,primary:bool){
- v.stack(key,ui.Box{w:.Fill,h:.Fixed(35.0)}){mut v=>
+ v.stack(key,ui.Box{w:.Fill,h:.Fixed(if v.height()<718.0 {30.0}else{35.0})}){mut v=>
   let st=v.style(ui.Style{bg:.Some(color(if primary{0x56e3bc}else{0x141e2c})),hover_bg:.Some(color(if primary{0x80f1d1}else{0x30455e})),radius:7.0,pad:ui.Insets{left:40.0,top:7.0,right:4.0,bottom:7.0},font:ui.Font.sized(14.0,ui.FACE_SEMIBOLD),color:.Some(color(if primary{0x102232}else{0xcddbeb}))})
   v.button_box("action",label,.Fill,.Fill,st,move msg)
   v.row("glyph",ui.Box{align:.Center,h:.Fill,style:v.style(ui.Style{pad:ui.Insets.xy(12.0,0.0)})}){mut v=>
@@ -840,7 +915,7 @@ fn selection_controls(mut v:ui.View<Msg>,s:State,style:ui.StyleId){
    v.text("count","${s.checked.len()} selected",style)
    btn(mut v,"copy","Copy paths",.CopyChecked,false)
    btn(mut v,"clear","Clear",.ClearChecked,false)
-   btn(mut v,"recycle","Delete selected...",.RecycleChecked,false)
+   if removable(s){v.text("readonly","Removable drive - use Explorer",style)}else{btn(mut v,"recycle","Delete selected...",.RecycleChecked,false)}
   }
  }
 }
@@ -859,7 +934,7 @@ fn page_ids(s:State)->Vec<u64>{
   if parent==0 && s.preview!=s.path {return ids}
   for i in s.offset..s.offset+40 {
    if i>=s.names.len(){break}
-   let id=child(s,parent,s.names[i].name)
+   let id=if s.largest{s.names[i].node}else{child(s,parent,s.names[i].name)}
    if id>0 {ids.push(id)}
   }
  }else{
@@ -906,13 +981,13 @@ priv fn checkbox_control(mut v:ui.View<Msg>,checked:bool,partial:bool,move actio
 
 fn navigation_bar(mut v:ui.View<Msg>,s:State,body:ui.StyleId,dim:ui.StyleId){
  let selected= !s.scanning && s.selected>0 && s.selected<s.nodes.len() && s.checked.is_empty()
- let path=if selected {full(s,s.selected)}else if s.browsing {s.preview.clone()}else if s.scanning || s.nodes.is_empty() || s.largest {s.path.clone()}else{full(s,s.folder)}
+ let path=if selected {full(s,s.selected)}else if s.largest{s.path.clone()}else if s.browsing {s.preview.clone()}else if s.scanning || s.nodes.is_empty() || s.largest {s.path.clone()}else{full(s,s.folder)}
  let status=if s.scanning {"Reading disk  /  ${s.files} files  /  ${units(s.bytes)}"}
  else if s.stale {"Changes missed. Rescan to refresh."}
  else if s.nodes.is_empty() {"Ready"}
  else if !s.live {"Live updates unavailable"}
  else {"Watching for changes"}
- let back:Option<Msg> = if s.browsing {
+ let back:Option<Msg> = if s.largest {.Some(.Largest)}else if s.browsing {
   if s.preview.len()>3 {.Some(.Browse(parent_path(s.preview)))}else{.None}
  }else if !s.scanning && !s.nodes.is_empty() && (s.largest || s.folder>0) {.Some(.Up)}else{.None}
  let offset=if s.browsing {s.offset}else{s.page}
@@ -936,7 +1011,7 @@ fn navigation_bar(mut v:ui.View<Msg>,s:State,body:ui.StyleId,dim:ui.StyleId){
    if item.dir {v.button_box("open","Open folder",.Fixed(94.0),.Fixed(28.0),primary,.Enter)}
    else {v.button_box("locks","Check locks",.Fixed(94.0),.Fixed(28.0),primary,.Act(4))}
    v.button_box("show","Explorer",.Fixed(72.0),.Fixed(28.0),control,.Act(3))
-   if item.skipped==0 {v.button_box("cleanup","Delete...",.Fixed(68.0),.Fixed(28.0),danger,.Act(5))}else{v.text("incomplete","Delete unavailable (partial scan)",dim)}
+   if removable(s) {v.text("readonly","Removable drive",dim)}else if item.skipped==0 {v.button_box("cleanup","Delete...",.Fixed(68.0),.Fixed(28.0),danger,.Act(5))}else{v.text("incomplete","Delete unavailable (partial scan)",dim)}
   }
   if count>40 {
    if offset>=40 {v.button_box("prev","<",.Fixed(28.0),.Fixed(28.0),control,if s.browsing {.More(offset-40)}else{.Page(offset-40)})}
@@ -977,10 +1052,11 @@ priv fn columns(mut v:ui.View<Msg>,s:State,column:u64,descending:bool){
   if ids.is_empty(){v.text_box("check","",.Fixed(34.0),.Hug,style)}
   else{checkbox_control(mut v,count>0,count<ids.len(),.TogglePage)}
   v.text_box("icon","",.Fixed(22.0),.Hug,style)
+  let narrow=v.width()<985.0
   sort_header(mut v,"Name",0,column,descending,0.0,53.0)
-  sort_header(mut v,"Type",1,column,descending,85.0,43.0)
-  sort_header(mut v,"Size",2,column,descending,148.0,39.0)
-  sort_header(mut v,"Date modified",3,column,descending,150.0,105.0)
+  sort_header(mut v,"Type",1,column,descending,if narrow{65.0}else{85.0},43.0)
+  sort_header(mut v,"Size",2,column,descending,if narrow{96.0}else{148.0},39.0)
+  sort_header(mut v,"Date modified",3,column,descending,if narrow{128.0}else{150.0},105.0)
  }
 }
 fn sort_header(mut v:ui.View<Msg>,label:str,index:u64,column:u64,descending:bool,width:f32,arrow:f32){
@@ -1067,7 +1143,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
       sidebar_button(mut v,"copy","Copy path",.Choice(3),"doc.on.doc",0x93afce,false)
       if !s.target_dir {sidebar_button(mut v,"locks","Check locks",.Choice(4),"lock",0x93afce,false)}
       let id=s.target_id
-      if id>0 && id<s.nodes.len() && !s.scanning && s.nodes[id].skipped==0 {
+      if removable(s) {v.text("readonly","Use Explorer to manage removable drive files.",dim)}
+      else if id>0 && id<s.nodes.len() && !s.scanning && s.nodes[id].skipped==0 {
        v.row("danger",ui.Box{w:.Fixed(180.0)}){mut v=>sidebar_button(mut v,"delete","Delete...",.Choice(5),"trash",0xff927a,false)}
       }else{v.text("disabled","Delete requires a complete scan of this item.",warn)}
       btn(mut v,"cancel","Cancel",.Choice(0),false)
@@ -1097,24 +1174,36 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
  let card=v.style(ui.Style{bg:.Some(color(0x192536)),radius:12.0,pad:ui.Insets.xy(16.0,14.0)})
  v.col("root",ui.Box{w:.Fill,h:.Fill}){mut v=>
  v.row("app",ui.Box{h:.Fill,style:v.style(ui.Style{bg:.Some(color(0x0e1520))})}){mut v=>
-  v.col("side",ui.Box{w:.Fixed(242.0),h:.Fill,gap:6.0,style:v.style(ui.Style{bg:.Some(color(0x141e2c)),pad:ui.Insets.xy(18.0,22.0)})}){mut v=>
+  let compact=v.height()<718.0
+  v.col("side",ui.Box{w:.Fixed(242.0),h:.Fill,gap:if compact{3.0}else{6.0},style:v.style(ui.Style{bg:.Some(color(0x141e2c)),pad:ui.Insets.xy(18.0,if compact{10.0}else{22.0})})}){mut v=>
    v.row("brand",ui.Box{gap:8.0,align:.Center}){mut v=>
     if !s.brand.is_none(){v.image("logo",ui.Size{w:30.0,h:30.0},s.brand);v.decorative()}
     v.text("name","Disk Deflator",heading)
    }
    let section=font(mut v,0x98abc4,12.0)
-   v.text("disks","Local drives",section)
-   v.scroll("volume",ui.Box{h:.Fill,gap:9.0}){mut v=>
-   for i in 0..s.drives.len(){
+   let per_page:u64=if !s.shortcut.is_empty() && s.path!=s.shortcut {1}else{2}
+   let start=if s.drive_page<s.drives.len(){s.drive_page/per_page*per_page}else{0}
+   v.row("disks",ui.Box{align:.Center,gap:5.0,h:.Fixed(22.0)}){mut v=>
+    v.text_box("title","Drives (${s.drives.len()})",.Fill,.Hug,section)
+    let arrow=v.style(ui.Style{bg:.Some(color(0x203145)),hover_bg:.Some(color(0x324963)),color:.Some(color(0xddeaff)),radius:5.0,text_align:.Some(.Center)})
+    if start>0 {v.button_box("prev","<",.Fixed(28.0),.Fixed(22.0),arrow,.DrivePage(start-per_page))}
+    if start+per_page<s.drives.len(){v.button_box("next",">",.Fixed(28.0),.Fixed(22.0),arrow,.DrivePage(start+per_page))}
+   }
+   v.col("volume",ui.Box{h:.Fill,gap:6.0}){mut v=>
+   for i in start..start+per_page {
+    if i>=s.drives.len(){break}
     let d=s.drives[i]
-    v.col("drive$i",ui.Box{gap:9.0,style:card}){mut v=>
-     v.row("driveActions",ui.Box{gap:6.0}){mut v=>
-      btn(mut v,"browse","Browse ${d.path}",.Browse(d.path.clone()),s.browsing && s.preview.starts_with(d.path))
-      btn(mut v,"scan","Scan",.DriveAt(i),!s.browsing && s.path.starts_with(d.path))
+    let active=if s.browsing{s.preview.starts_with(d.path)}else{s.path.starts_with(d.path)}
+    let tile=v.style(ui.Style{bg:.Some(color(if active{0x1b3040}else{0x192536})),radius:9.0,pad:ui.Insets.xy(10.0,8.0)})
+    v.col("drive${d.token}-$i",ui.Box{gap:6.0,style:tile}){mut v=>
+     v.row("driveActions",ui.Box{gap:6.0,align:.Center}){mut v=>
+      let browse_style=v.style(ui.Style{bg:.Some(color(if active{0x56e3bc}else{0x26394f})),hover_bg:.Some(color(if active{0x80f1d1}else{0x36516c})),radius:6.0,pad:ui.Insets.xy(8.0,4.0),font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD),color:.Some(color(if active{0x102232}else{0xe2edfa}))})
+      let scan_style=v.style(ui.Style{bg:.Some(color(0x293d54)),hover_bg:.Some(color(0x36516c)),radius:6.0,text_align:.Some(.Center),font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD),color:.Some(color(0xe2edfa))})
+      v.button_box("browse",if d.removable{"Removable  ${d.path}"}else{"Browse  ${d.path}"},.Fill,.Fixed(28.0),browse_style,.Browse(d.path.clone()))
+      v.button_box("scan","Scan",.Fixed(49.0),.Fixed(28.0),scan_style,.DriveAt(d.path.clone(),d.token))
      }
-     bar(mut v,d.total-d.free,d.total,156.0,if d.free<d.total/10{0xff846f}else{0x56e3bc})
-     v.text("free","${units(d.free)} free",body)
-     if d.total>0 {let pct=(d.total-d.free)*100/d.total;v.text("size","$pct% of ${units(d.total)} used",dim)}
+     bar(mut v,d.total-d.free,d.total,186.0,if d.free<d.total/10{0xff846f}else{0x56e3bc})
+     v.text("free","${units(d.free)} free of ${units(d.total)}",section)
     }
    }}
    if !s.shortcut.is_empty() && s.path!=s.shortcut {btn(mut v,"target","Scan supplied folder",.Start(s.shortcut.clone()),true)}
@@ -1131,24 +1220,28 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
   }
   v.col("main",ui.Box{h:.Fill,gap:if s.browsing{0.0}else{13.0},style:v.style(ui.Style{pad:ui.Insets.xy(if s.browsing{0.0}else{22.0},if s.browsing{0.0}else{22.0})})}){mut v=>
    if s.browsing {
-    let parent=index_path(s,s.preview)
-    let known=!s.nodes.is_empty() && (s.preview==s.path || parent>0)
+    let parent=if s.largest {0}else{index_path(s,s.preview)}
+    let known=!s.nodes.is_empty() && (s.largest || s.preview==s.path || parent>0)
     v.col("toolbar",ui.Box{gap:9.0,style:v.style(ui.Style{pad:ui.Insets.xy(18.0,14.0)})}){mut v=>
     v.row("title",ui.Box{align:.Center,gap:12.0}){mut v=>
-     v.text("head","Folders",heading)
-     v.text("count","${s.names.len()} items",dim)
+     v.text("head",if s.largest{"Largest files"}else{"Folders"},heading)
+     v.text("count",if s.names.len()==1 {"1 item"}else{"${s.names.len()} items"},dim)
     }
     v.row("actions",ui.Box{gap:9.0,align:.Center}){mut v=>
-     if !s.scanning {btn(mut v,"inspect",if known {"View results"}else{"Calculate sizes"},.Inspect,true)}
-     if !s.scanning && (s.cached || s.stale) {btn(mut v,"rescan","Rescan",.Start(s.path.clone()),false)}
+     btn(mut v,"folders",if s.folders{"All items"}else{"Folders only"},.Folders,s.folders)
+     if !s.scanning && known {btn(mut v,"large",if s.largest{"All items"}else{"Largest files"},.Largest,s.largest)}
+     else {v.text_box("waiting","Largest files",.Fixed(98.0),.Hug,dim)}
+     if !s.scanning {btn(mut v,"scan",if known{"Rescan"}else{"Scan"},.Start(if known{s.path.clone()}else{s.preview.clone()}),false)}
+     else {v.text_box("busy","Scanning",.Fixed(68.0),.Hug,dim)}
      btn(mut v,"reload","Refresh",.Refresh,false)
-     if s.scanning {btn(mut v,"back","Scan progress",.Back,false)}
+     let search=v.style(ui.Style{bg:.Some(color(0x192536)),radius:7.0,pad:ui.Insets.xy(12.0,6.0),color:.Some(color(0xdce8f6)),font:ui.Font.sized(14.0,ui.FACE_SEMIBOLD)})
+     v.field("find","Filter by name",s.query,ui.FieldSpec{w:.Fill,h:.Fixed(35.0),style:search},|move q| .Filter(move q))
     }
     v.row("summary",ui.Box{gap:16.0,align:.Center}){mut v=>
-     if s.scanning {v.text("scan","Counting sizes   + in progress   * incomplete",dim)}
+     if s.scanning {v.text_box("scan","Reading ${full(s,s.active)}",.Fill,.Fixed(18.0),dim)}
      else if known {
       v.text("total","${units(s.nodes[parent].size)}",accent)
-      v.text("files","${s.nodes[parent].count} files",dim)
+      v.text("files",if s.nodes[parent].count==1{"1 file"}else{"${s.nodes[parent].count} files"},dim)
       if s.nodes[parent].skipped>0 {v.text("skipped","${s.nodes[parent].skipped} skipped   * partial sizes",font(mut v,0xffbf83,13.0))}
       if s.cached {v.text("cached","Saved sizes may be outdated",dim)}
      }else{v.text("unknown","Sizes unavailable",dim)}
@@ -1156,22 +1249,29 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
     }
     columns(mut v,s,s.browse_column,s.browse_descending)
     let reserved=if s.checked.is_empty(){0.0}else{46.0}
-    let room=v.height()-211.0-reserved-if s.preview.len()>3{35.0}else{0.0}
+    let show_parent= !s.largest && s.preview.len()>3
+    let room=v.height()-211.0-reserved-if show_parent{35.0}else{0.0}
     let visible=if room>38.0{(room/38.0).to_u64()}else{1}
     let end=if s.offset+40<s.names.len(){s.offset+40}else{s.names.len()}
     let limit=if end>s.offset+visible{end-s.offset-visible}else{0}
     let first=if s.first>limit{limit}else{s.first}
     v.row("filearea",ui.Box{h:.Fill,style:v.style(ui.Style{bg:.Some(color(0x192536))})}){mut v=>
     v.col("browse${s.preview}-${s.offset}",ui.Box{w:.Fill,h:.Fill,gap:1.0,style:v.style(ui.Style{pad:ui.Insets{left:16.0,right:2.0,top:4.0,bottom:4.0}})}){mut v=>
-     if s.names.is_empty(){v.text("empty","No accessible items",dim)}
+     if s.names.is_empty(){v.text("empty",if s.query.is_empty() && !s.folders {"No accessible items"}else{"No matching entries"},dim)}
      let st=v.style(ui.Style{bg:.Some(color(0x192536)),hover_bg:.Some(color(0x293e54)),color:.Some(color(0xe0eaf6)),pad:ui.Insets.xy(12.0,8.0),radius:6.0,font:ui.Font.sized(14.0,ui.FACE_SEMIBOLD)})
-     if s.preview.len()>3 {v.button_box("parent","..   Parent folder",.Fill,.Fixed(34.0),st,.Browse(parent_path(s.preview)))}
+     if show_parent {
+      v.row("parent",ui.Box{gap:12.0,align:.Center,h:.Fixed(34.0)}){mut v=>
+       v.rect("indent",ui.Box{w:.Fixed(34.0),h:.Fixed(1.0)})
+       v.system_symbol_styled("up","arrow.uturn.backward",18.0,15.0,2,.Color{color:color(0x92b3d9)},v.style(ui.Style{}))
+       v.button_box("back","Parent folder",.Fill,.Fixed(34.0),st,.Browse(parent_path(s.preview)))
+      }
+     }
      for i in s.offset+first..s.offset+first+visible{
       if i>=s.names.len(){break}
       let entry=s.names[i]
       let name=entry.name
-      let dest=if s.preview.ends_with("\\") {"${s.preview}$name"}else{"${s.preview}\\$name"}
-      let id=if known {child(s,parent,name)}else{0}
+      let dest=if s.largest{full(s,entry.node)}else if s.preview.ends_with("\\") {"${s.preview}$name"}else{"${s.preview}\\$name"}
+      let id=if s.largest{entry.node}else if known {child(s,parent,name)}else{0}
       let label=if id==0 {if s.scanning {"Queued"}else{"Unknown"}}else if s.nodes[id].pending>0 {if s.nodes[id].size==0 {"Counting..."}else{"${units(s.nodes[id].size)} +"}}else if s.nodes[id].skipped>0 && s.nodes[id].size==0 {"Unavailable"}else if s.nodes[id].skipped>0 {"${units(s.nodes[id].size)} *"}else{units(s.nodes[id].size)}
       v.row("row$i",ui.Box{gap:12.0,align:.Center,h:.Fixed(37.0)}){mut v=>
        v.on_right_click(.ItemMenu(dest.clone(),id,entry.dir))
@@ -1183,14 +1283,15 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
        if entry.dir {v.button_box("item",name,.Fill,.Fixed(36.0),item_style,.Browse(dest))}
        else if id>0 && !s.scanning {v.button_box("item",name,.Fill,.Fixed(36.0),item_style,.FileAt(id))}
        else {v.text_box("item",name,.Fill,.Fixed(36.0),body)}
-       v.text_box("type",kind_label(name,entry.dir),.Fixed(85.0),.Hug,dim)
-       bar(mut v,if id>0{s.nodes[id].size}else{0},if known{s.nodes[parent].size}else{0},40.0,0x53dfbf)
+       let narrow=v.width()<985.0
+       v.text_box("type",kind_label(name,entry.dir),.Fixed(if narrow{65.0}else{85.0}),.Hug,dim)
+       if !narrow {bar(mut v,if id>0{s.nodes[id].size}else{0},if known{s.nodes[parent].size}else{0},40.0,0x53dfbf)}
        v.text_box("size",label,.Fixed(96.0),.Hug,body)
-       v.text_box("date",date_label(if id>0 {s.nodes[id].modified}else{0}),.Fixed(150.0),.Hug,dim)
+       v.text_box("date",date_label(if id>0 {s.nodes[id].modified}else{0}),.Fixed(if narrow{128.0}else{150.0}),.Hug,dim)
       }
      }
     }
-    let track=room+if s.preview.len()>3{35.0}else{0.0}
+    let track=room+if show_parent{35.0}else{0.0}
     let ratio=visible.to_f32()/(visible+limit).to_f32()
     let thumb=track*ratio
     let travel=track-thumb
@@ -1225,66 +1326,9 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
       v.col("capacity$i",ui.Box{style:card,gap:14.0}){mut v=>
        v.text("drive","${d.path}      ${units(d.total-d.free)} used     /     ${units(d.free)} free",body)
        bar(mut v,d.total-d.free,d.total,510.0,0x689cff)
-       btn(mut v,"inspect","Inspect drive",.DriveAt(i),false)
+       btn(mut v,"inspect","Inspect drive",.DriveAt(d.path.clone(),d.token),false)
       }
      }
-    }
-   }else if s.scanning{
-    v.text("title","Scanning",heading)
-    btn(mut v,"return","Browse folders",.Browse(s.preview.clone()),false)
-    v.text("where",s.path,dim)
-    v.col("progress",ui.Box{style:card,gap:14.0}){mut v=>
-     v.text("bytes",units(s.bytes),heading)
-     v.text("files","${s.files} files read     /     ${s.todo.len()-s.queue} folders queued",body)
-     v.text_box("active",full(s,s.active),.Fill,.Fixed(38.0),dim)
-    }
-    v.rect("space",ui.Box{h:.Fill})
-   }else{
-    let t=s.nodes[if s.largest {0}else{s.folder}]
-    v.row("resultTitle",ui.Box{gap:12.0,align:.Center}){mut v=>
-     v.text("head",if s.largest {"Largest files"}else{"Files and folders"},heading)
-     btn(mut v,"return","Browse folders",.Browse(full(s,s.folder)),false)
-    }
-    v.text("stats","${s.shown.len()} results   /   ${units(t.size)} logical     /     ${t.count} files     /     ${t.skipped} skipped",accent)
-    if s.cached {v.text("cached","Saved sizes. Changes while closed may require Rescan.",dim)}
-    v.row("controls",ui.Box{gap:8.0,align:.Center}){mut v=>
-     btn(mut v,"dirs",if s.folders {"All items"}else{"Folders only"},.Folders,s.folders)
-     btn(mut v,"large",if s.largest {"All items"}else{"Largest files"},.Largest,s.largest)
-     btn(mut v,"redo","Rescan",.Start(s.path.clone()),false)
-     let search=v.style(ui.Style{bg:.Some(color(0x192536)),radius:7.0,pad:ui.Insets.xy(12.0,6.0),color:.Some(color(0xdce8f6)),font:ui.Font.sized(14.0,ui.FACE_SEMIBOLD)})
-     v.field("find","Filter by name",s.query,ui.FieldSpec{w:.Fill,h:.Fixed(35.0),style:search},|move q| .Filter(move q))
-    }
-    v.col("resultsTable",ui.Box{h:.Fill,gap:0.0,style:v.style(ui.Style{bg:.Some(color(0x192536)),radius:10.0,pad:ui.Insets.xy(0.0,5.0)})}){mut v=>
-    columns(mut v,s,s.sort_column,s.descending)
-    v.rect("rule",ui.Box{w:.Fill,h:.Fixed(1.0),style:v.style(ui.Style{bg:.Some(color(0x304055))})})
-    v.scroll("rows${s.page}",ui.Box{h:.Fill,gap:1.0,style:v.style(ui.Style{pad:ui.Insets.xy(16.0,3.0)})}){mut v=>
-     if s.folder>0 && !s.largest {
-      v.row("parent",ui.Box{gap:12.0,align:.Center,h:.Fixed(39.0)}){mut v=>
-       v.rect("indent",ui.Box{w:.Fixed(34.0),h:.Fixed(1.0)})
-       v.system_symbol_styled("up","arrow.uturn.backward",18.0,15.0,2,.Color{color:color(0x92b3d9)},v.style(ui.Style{}))
-       let link=v.style(ui.Style{bg:.Some(color(0x192536)),hover_bg:.Some(color(0x293e54)),color:.Some(color(0xb4cbea)),pad:ui.Insets.xy(9.0,7.0),radius:5.0,font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD)})
-       v.button_box("back","Parent folder",.Fill,.Fixed(34.0),link,.Up)
-      }
-     }
-     if s.shown.is_empty() {v.text("empty","No matching entries",dim)}
-     for k in s.page..s.page+40{
-      if k>=s.shown.len(){break}
-      let id=s.shown[k].id
-      let n=s.nodes[id]
-      v.row("n$id",ui.Box{gap:12.0,align:.Center,h:.Fixed(39.0)}){mut v=>
-       v.on_right_click(.ItemMenu(full(s,id),id,n.dir))
-       let active=s.selected==id || is_checked(s,id)
-       let st=v.style(ui.Style{bg:.Some(color(if active{0x214248}else{0x192536})),hover_bg:.Some(color(0x324963)),color:.Some(color(if active{0x63e7c8}else{0xebf3ff})),pad:ui.Insets.xy(9.0,7.0),radius:5.0,font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD)})
-       check_box(mut v,s,id,st)
-       v.system_symbol_styled("kind",if n.dir {"folder.fill"}else{"doc.text"},18.0,16.0,2,.Color{color:color(if n.dir {0xffce78}else{0x92b3d9})},v.style(ui.Style{}))
-       v.button_box("select",n.name,.Fill,.Fixed(34.0),st,.Select(id))
-       v.text_box("type",kind_label(n.name,n.dir),.Fixed(85.0),.Hug,dim)
-       bar(mut v,n.size,t.size,40.0,0x53dfbf)
-       v.text_box("size",units(n.size),.Fixed(96.0),.Hug,body)
-       v.text_box("date",date_label(n.modified),.Fixed(150.0),.Hug,dim)
-      }
-     }
-    }
     }
    }
    selection_controls(mut v,s,body)
@@ -1332,7 +1376,7 @@ pub fn main() -> u8 {
   return if args[0]=="--help" {0}else{2}
  }
  if args.len()==1 && args[0].len()>=3 {s.shortcut=args[0].clone()}
- if !s.shortcut.is_empty() && s.shortcut.byte(1)==58 {s.preview=s.shortcut.clone()}else if !s.drives.is_empty(){s.preview=s.drives[0].path.clone()}
+ if !s.shortcut.is_empty() && s.shortcut.byte(1)==58 {s.preview=s.shortcut.clone()}else{for drive in s.drives {if !drive.removable {s.preview=drive.path.clone();break}}}
  desktop("Disk Deflator",1120.0,740.0,Msg.Auto,move s,install_brand,draw,|mut state,move msg,mut cmds| on(mut state,move msg,mut cmds),|state| {let _saved=save_index(state)})
  }}}}
 }
@@ -1550,4 +1594,50 @@ test "results rescan remembers the folder by path instead of an old node id" {
  scan_destination(mut s,"C:\\")
  assert s.preview=="C:\\Work" && !s.browsing
  assert index_path(s,s.preview)==1
+}
+
+test "USB arrival keeps the current drive and replacement invalidates it" {
+ let c=Drive{path:"C:\\",total:100,free:80,token:101}
+ let usb=Drive{path:"E:\\",total:50,free:45,token:202,removable:true}
+ let replacement=Drive{path:"E:\\",total:50,free:45,token:303,removable:true}
+ let s=State{drives:[c.clone()],nodes:[],todo:[],shown:[],entries:[],volume:101,path:"C:\\Work"}
+ assert !disconnected(s,[c.clone(),usb.clone()])
+ s.path="E:\\"
+ s.volume=202
+ assert !disconnected(s,[usb,c.clone()])
+ assert disconnected(s,[c.clone()])
+ assert disconnected(s,[c,replacement])
+}
+test "disconnect clears old scan callbacks, selection, pending deletion and cached UI" {
+ let s=State{drives:[],nodes:[],todo:[1],shown:[],entries:[],path:"E:\\",preview:"E:\\Files",volume:44,dialog:3,checked:[1],epoch:7,scanning:true,browsing:true,live:true,cache_dirty:true}
+ reset_volume(mut s)
+ assert s.epoch==8 && s.path.is_empty() && s.preview.is_empty()
+ assert !s.browsing && !s.scanning && !s.live && !s.cache_dirty
+ assert s.checked.is_empty() && s.dialog==0 && s.todo.is_empty()
+}
+
+test "one browser filters and restores the listing without switching screens" {
+ let s=State {drives:[],nodes:[],todo:[],shown:[],entries:[],path:"C:\\",preview:"C:\\",browsing:true}
+ s.listing.push(PreviewEntry{name:"Work",dir:true,sort_name:"work",sort_kind:"folder"})
+ s.listing.push(PreviewEntry{name:"File.txt",dir:false,sort_name:"file.txt",sort_kind:"txt"})
+ s.folders=true
+ update_filter(mut s)
+ assert s.names.len()==1 && s.names[0].name=="Work" && s.browsing
+ s.folders=false;s.query="FILE"
+ update_filter(mut s)
+ assert s.names.len()==1 && s.names[0].name=="File.txt"
+ s.query=""
+ update_filter(mut s)
+ assert s.names.len()==2 && s.browsing
+}
+test "largest files keep distinct identities when filenames match" {
+ let s=State {drives:[],nodes:[],todo:[],shown:[],entries:[],path:"C:\\",preview:"C:\\",browsing:true,largest:true,browse_column:2,browse_descending:true}
+ s.nodes.push(Node{name:"",parent:0,dir:true,first:1})
+ s.nodes.push(Node{name:"Example",parent:0,dir:true,first:2,next:3})
+ s.nodes.push(Node{name:"a.txt",parent:1,dir:false,size:20})
+ s.nodes.push(Node{name:"a.txt",parent:0,dir:false,size:10})
+ update_filter(mut s)
+ let ids=page_ids(s)
+ assert ids.len()==2 && ids[0]==2 && ids[1]==3
+ assert full(s,ids[0])=="C:\\Example\\a.txt"
 }

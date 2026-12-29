@@ -7,14 +7,31 @@
 #include <wchar.h>
 #include <stdio.h>
 
-uint64_t dd_space(uint32_t letter,uint32_t mode){
+static uint64_t query_drive(uint32_t letter,uint32_t mode){
  wchar_t root[]={letter,':','\\',0};
  if(letter<65||letter>90||!(GetLogicalDrives()&(1u<<(letter-65))))return 0;
  UINT type=GetDriveTypeW(root);
  if(type!=DRIVE_FIXED&&type!=DRIVE_REMOVABLE)return 0;
+ if(mode==3)return type;
+ if(mode==2){
+  DWORD serial=0;
+  wchar_t name[MAX_PATH]={0};
+  if(!GetVolumeInformationW(root,NULL,0,&serial,NULL,NULL,NULL,0))return 0;
+  uint64_t id=serial+1ULL;
+  if(GetVolumeNameForVolumeMountPointW(root,name,MAX_PATH))
+   for(size_t i=0;name[i];i++)id=(id^name[i])*1099511628211ULL;
+  return id?id:1;
+ }
  ULARGE_INTEGER free,total;
  if(!GetDiskFreeSpaceExW(root,NULL,&total,&free))return 0;
  return mode?free.QuadPart:total.QuadPart;
+}
+uint64_t dd_space(uint32_t letter,uint32_t mode){
+ DWORD previous=0;
+ BOOL changed=SetThreadErrorMode(SEM_FAILCRITICALERRORS,&previous);
+ uint64_t result=query_drive(letter,mode);
+ if(changed)SetThreadErrorMode(previous,NULL);
+ return result;
 }
 static size_t utf8(const wchar_t *s,char *out,size_t cap){
  int n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,s,-1,out,(int)cap,NULL,NULL);

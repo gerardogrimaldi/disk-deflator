@@ -78,3 +78,7 @@ Verified Refresh at the bottom of C drive with a file selected. Build passed ten
 My files, Program Files and the folder picker open Browse. View results explicitly opens the indexed results view. Browse folders returns from results or progress. Refresh drives only updates volume data. Browser rescans retain the active folder and viewport. Results rescans restore the directory by path after rebuilding the index. A new scan target resets the return path so Stop cannot navigate back to a different drive.
 
 12 tests, lint, CLI and MCP smoke passed. Verified a My files round trip and Refresh drives with the browser scrolled down. No full disk rescan or physical second-drive test was run. Watcher missed-event handling still needs work.
+
+## 2026-12-29 unified browser and drive review
+
+Supersedes the earlier separate results screen and View results button. Drive Scan and Rescan use scan_in_browser. Browse reuses the index or starts one if absent. Folder picker, locations, scanning, completed results, filters and Largest files all share the Folders viewport and scroll rail. CLI continues to use the underlying index. See UI-SCAN-REVIEW.md for tested behavior and outstanding cases.
