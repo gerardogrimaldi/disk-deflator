@@ -85,6 +85,40 @@ static void locks(HWND w,wchar_t *p){
  }
  MessageBoxW(w,text,L"File locks",MB_OK);
 }
+/* Queue the validated paths together. Only the shell operation may elevate. */
+static uint32_t recycle_items(HWND window, const wchar_t *items, size_t count) {
+ HRESULT init=CoInitializeEx(NULL,COINIT_APARTMENTTHREADED);
+ if(FAILED(init) && init!=RPC_E_CHANGED_MODE)return 3;
+ IFileOperation *op=NULL;
+ HRESULT hr=CoCreateInstance(&CLSID_FileOperation,NULL,CLSCTX_INPROC_SERVER,&IID_IFileOperation,(void**)&op);
+ if(SUCCEEDED(hr))hr=IFileOperation_SetOwnerWindow(op,window);
+ if(SUCCEEDED(hr))hr=IFileOperation_SetOperationFlags(op,FOF_ALLOWUNDO|FOFX_RECYCLEONDELETE|FOFX_SHOWELEVATIONPROMPT);
+ const wchar_t *p=items;
+ for(size_t i=0;i<count && SUCCEEDED(hr);++i) {
+  IShellItem *item=NULL;
+  hr=SHCreateItemFromParsingName(p,NULL,&IID_IShellItem,(void**)&item);
+  if(SUCCEEDED(hr)){
+   hr=IFileOperation_DeleteItem(op,item,NULL);
+   IShellItem_Release(item);
+  }
+  p+=wcslen(p)+1;
+ }
+ BOOL aborted=TRUE;
+ if(SUCCEEDED(hr))hr=IFileOperation_PerformOperations(op);
+ if(SUCCEEDED(hr))hr=IFileOperation_GetAnyOperationsAborted(op,&aborted);
+ if(op)IFileOperation_Release(op);
+ if(SUCCEEDED(init))CoUninitialize();
+ if(hr==E_ACCESSDENIED)return 4;
+ if(hr==HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION))return 5;
+ if(FAILED(hr)||aborted)return 3;
+ for(size_t i=0;i<count;++i){
+  if(GetFileAttributesW(items)!=INVALID_FILE_ATTRIBUTES)return 3;
+  DWORD err=GetLastError();
+  if(err!=ERROR_FILE_NOT_FOUND && err!=ERROR_PATH_NOT_FOUND)return 3;
+  items+=wcslen(items)+1;
+ }
+ return 1;
+}
 uint32_t dd_action(uint32_t op,const char *s,size_t len,uint64_t size,uint32_t folder){
  HWND w=GetActiveWindow();
  if(op<3){
@@ -99,10 +133,7 @@ uint32_t dd_action(uint32_t op,const char *s,size_t len,uint64_t size,uint32_t f
  if(op==4){locks(w,p);return 0;}
  if(op!=5||!safe(p,size,folder))return 2;
  /* Blood confirms deletion before this call. Keep native validation above. */
- SHFILEOPSTRUCTW f={0};f.hwnd=w;f.wFunc=FO_DELETE;f.pFrom=p;f.fFlags=FOF_ALLOWUNDO;
- int result=SHFileOperationW(&f);
- if(result&&!folder)locks(w,p);
- return result||f.fAnyOperationsAborted?3:1;
+ return recycle_items(w,p,1);
 }
 
 
@@ -231,14 +262,7 @@ uint32_t dd_recycle_batch(const char *paths, size_t length, const uint64_t *meta
     }
     if (start != length || !validate_recycle_batch(items, metadata, count)) goto done;
 
-    HWND window = GetActiveWindow();
-    /* The native validation above follows the in-app warning. */
-    SHFILEOPSTRUCTW request = {0};
-    request.hwnd = window;
-    request.wFunc = FO_DELETE;
-    request.pFrom = items;
-    request.fFlags = FOF_ALLOWUNDO;
-    result = SHFileOperationW(&request) || request.fAnyOperationsAborted ? 3 : 1;
+    result = recycle_items(GetActiveWindow(),items,count);
 done:
     free(items);
     return result;

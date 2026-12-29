@@ -41,7 +41,7 @@ pub struct State {
 }
 
 pub enum Msg {
- Check(u64), ClearChecked, CopyChecked, RecycleChecked, Choice(u64), ItemMenu(str,u64,bool), CopyPath(str), FileAt(u64), Checkpoint(u64), Slide(u64,f32),More(u64),Auto, Inspect, Browse(str), Back, Folders, DriveAt(u64), Pick(u32), Start(str), Tick(u64), Poll(u64), Stop, Up, Largest, Sort(u64), Page(u64),
+ Check(u64), TogglePage, ClearChecked, CopyChecked, RecycleChecked, Choice(u64), ItemMenu(str,u64,bool), CopyPath(str), FileAt(u64), Checkpoint(u64), Slide(u64,f32),More(u64),Auto, Inspect, Browse(str), Back, Folders, DriveAt(u64), Pick(u32), Start(str), Tick(u64), Poll(u64), Stop, Up, Largest, Sort(u64), Page(u64),
  Select(u64), Enter, Filter(str), Act(u32), Refresh
 }
 fn disks() -> Vec<Drive> needs { Win } {
@@ -535,7 +535,9 @@ fn item_action(mut s:State,op:u32,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
      let rc=Win.action(op,path,size,dir)
      if rc==1 {s.drives=disks();let p=s.nodes[s.selected].parent;let id=s.selected;detach(mut s,p,id);mark_index(mut s,mut cmds);refresh(mut s);if s.browsing {let current=s.preview.clone();browse(mut s,current)};s.note="Recycled"}
      if rc==2 {s.note="Protected, changed or unsupported path. Check Explorer or Installed apps."}
-     if rc==3 {s.note="Canceled or blocked. Check locks and rescan before retrying."}
+     if rc==3 {s.note="Canceled or blocked. Use Check locks for files, then retry."}
+     if rc==4 {s.note="Windows denied access. Check permissions in Explorer."}
+     if rc==5 {s.note="File in use. Choose Check locks to see which app is using it."}
     }
    }
   }
@@ -563,6 +565,9 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, W
   }
  }
  match move msg {
+  .TogglePage=>{
+   toggle_page(mut s)
+  }
   .Check(id)=>{
    if !s.scanning && id>0 && id<s.nodes.len() && !s.nodes[id].name.is_empty(){
     if is_checked(s,id){uncheck(mut s,id)}else{s.checked.push(id)}
@@ -684,7 +689,10 @@ fn recycle_selection(mut s:State,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
   if s.browsing {let path=s.preview.clone();browse(mut s,path)}
   s.note="Selected items recycled."
  }else if result==2 {s.note="Selection includes a protected, changed, or unsupported path."}
- else if result==3 {s.note="Windows did not finish recycling. Check the remaining items before retrying."}
+ else if result>=3 {
+  s.stale=true
+  s.note=if result==4 {"Access denied. Check remaining items in Explorer."}else if result==5 {"File in use. Check locks before retrying."}else{"Canceled or blocked. Check remaining items before retrying."}
+ }
 }
 fn sidebar_button(mut v:ui.View<Msg>,key:str,label:str,move msg:Msg,symbol:str,tint:u32,primary:bool){
  v.stack(key,ui.Box{w:.Fill,h:.Fixed(35.0)}){mut v=>
@@ -698,7 +706,7 @@ fn sidebar_button(mut v:ui.View<Msg>,key:str,label:str,move msg:Msg,symbol:str,t
 }
 fn selection_controls(mut v:ui.View<Msg>,s:State,style:ui.StyleId){
  if !s.checked.is_empty(){
-  v.row("selection",ui.Box{gap:8.0,align:.Center}){mut v=>
+  v.row("selection",ui.Box{h:.Fixed(46.0),gap:8.0,align:.Center,style:v.style(ui.Style{pad:ui.Insets.xy(14.0,4.0),bg:.Some(color(0x141e2c))})}){mut v=>
    v.text("count","${s.checked.len()} selected",style)
    btn(mut v,"copy","Copy paths",.CopyChecked,false)
    btn(mut v,"clear","Clear",.ClearChecked,false)
@@ -706,16 +714,50 @@ fn selection_controls(mut v:ui.View<Msg>,s:State,style:ui.StyleId){
   }
  }
 }
+fn toggle_page(mut s:State){
+   let ids=page_ids(s)
+   let clear=checked_count(s,ids)==ids.len()
+   for id in ids {
+    if clear {uncheck(mut s,id)}else if !is_checked(s,id){s.checked.push(id)}
+   }
+}
+fn page_ids(s:State)->Vec<u64>{
+ let ids:Vec<u64> = []
+ if s.scanning || s.nodes.is_empty(){return ids}
+ if s.browsing {
+  let parent=index_path(s,s.preview)
+  if parent==0 && s.preview!=s.path {return ids}
+  for i in s.offset..s.offset+40 {
+   if i>=s.names.len(){break}
+   let id=child(s,parent,s.names[i].name)
+   if id>0 {ids.push(id)}
+  }
+ }else{
+  for i in s.page..s.page+40 {
+   if i>=s.shown.len(){break}
+   let id=s.shown[i].id
+   if id>0 {ids.push(id)}
+  }
+ }
+ ids
+}
+fn checked_count(s:State,ids:Vec<u64>)->u64{
+ let count:u64=0
+ for id in ids {if is_checked(s,id){count+=1}}
+ count
+}
 fn check_box(mut v:ui.View<Msg>,s:State,id:u64,style:ui.StyleId){
  if id==0 || s.scanning {
   v.text_box("check","",.Fixed(34.0),.Hug,style)
   return
  }
- let checked=is_checked(s,id)
+ checkbox_control(mut v,is_checked(s,id),false,.Check(id))
+}
+priv fn checkbox_control(mut v:ui.View<Msg>,checked:bool,partial:bool,move action:Msg){
  v.stack("checkbox",ui.Box{w:.Fixed(34.0),h:.Fixed(32.0)}){mut v=>
   let button=v.style(ui.Style{bg:.Some(ui.Color.clear()),hover_bg:.Some(color(0x263b4e)),radius:6.0})
   let focus=v.scope_id().child("action")
-  v.button_box("action","",.Fill,.Fill,button,.Check(id))
+  v.button_box("action","",.Fill,.Fill,button,move action)
   v.describe_switch(checked)
   v.row("indicator",ui.Box{w:.Fill,h:.Fill,align:.Center,justify:.Center}){mut v=>
    v.decorative()
@@ -725,7 +767,7 @@ fn check_box(mut v:ui.View<Msg>,s:State,id:u64,style:ui.StyleId){
     border_w:1.5,radius:4.0,focus_for:focus
    })
    v.stack("square",ui.Box{w:.Fixed(20.0),h:.Fixed(20.0),style:box}){mut v=>
-    if checked {v.system_symbol_styled("tick","checkmark",20.0,13.0,2,.Color{color:color(0x082529)},v.style(ui.Style{}))}
+    if checked {v.system_symbol_styled("tick",if partial{"minus"}else{"checkmark"},20.0,13.0,2,.Color{color:color(0x082529)},v.style(ui.Style{}))}
    }
   }
  }
@@ -764,7 +806,7 @@ fn navigation_bar(mut v:ui.View<Msg>,s:State,body:ui.StyleId,dim:ui.StyleId){
    if item.dir {v.button_box("open","Open folder",.Fixed(94.0),.Fixed(28.0),primary,.Enter)}
    else {v.button_box("locks","Check locks",.Fixed(94.0),.Fixed(28.0),primary,.Act(4))}
    v.button_box("show","Explorer",.Fixed(72.0),.Fixed(28.0),control,.Act(3))
-   if item.skipped==0 {v.button_box("cleanup","Delete...",.Fixed(68.0),.Fixed(28.0),danger,.Act(5))}
+   if item.skipped==0 {v.button_box("cleanup","Delete...",.Fixed(68.0),.Fixed(28.0),danger,.Act(5))}else{v.text("incomplete","Delete unavailable (partial scan)",dim)}
   }
   if count>40 {
    if offset>=40 {v.button_box("prev","<",.Fixed(28.0),.Fixed(28.0),control,if s.browsing {.More(offset-40)}else{.Page(offset-40)})}
@@ -797,11 +839,14 @@ fn kind_label(name:str,dir:bool)->str {
  }
  "File"
 }
-priv fn columns(mut v:ui.View<Msg>,column:u64,descending:bool){
+priv fn columns(mut v:ui.View<Msg>,s:State,column:u64,descending:bool){
  let style=v.style(ui.Style{})
- v.row("headers",ui.Box{gap:12.0,align:.Center,h:.Fixed(36.0),style:v.style(ui.Style{bg:.Some(color(0x192536)),pad:ui.Insets{left:8.0,right:24.0,top:4.0,bottom:4.0}})}){mut v=>
-  v.text_box("check","",.Fixed(34.0),.Hug,style)
-  v.text_box("icon","",.Fixed(30.0),.Hug,style)
+ v.row("headers",ui.Box{gap:12.0,align:.Center,h:.Fixed(36.0),style:v.style(ui.Style{bg:.Some(color(0x192536)),pad:ui.Insets{left:16.0,right:24.0,top:2.0,bottom:2.0}})}){mut v=>
+  let ids=page_ids(s)
+  let count=checked_count(s,ids)
+  if ids.is_empty(){v.text_box("check","",.Fixed(34.0),.Hug,style)}
+  else{checkbox_control(mut v,count>0,count<ids.len(),.TogglePage)}
+  v.text_box("icon","",.Fixed(22.0),.Hug,style)
   sort_header(mut v,"Name",0,column,descending,0.0,53.0)
   sort_header(mut v,"Type",1,column,descending,85.0,43.0)
   sort_header(mut v,"Size",2,column,descending,148.0,39.0)
@@ -867,7 +912,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
      }else{
       v.text("title",if s.dialog==3{"Delete ${s.checked.len()} selected items?"}else if s.target_dir{"Delete folder?"}else{"Delete file?"},title)
       if s.dialog==2 {v.text_box("path",s.target,.Fill,.Hug,dim)}
-      v.text("how","Windows will try to move the selection to the Recycle Bin.",dim)
+      v.text("how","Windows may ask for permission to recycle these items.",dim)
       if s.dialog==3 || s.target_dir {v.text("contents","This includes everything inside selected folders.",warn)}
       v.text("warning","Cancel if Windows offers permanent deletion.",warn)
       v.row("choices",ui.Box{w:.Fill,gap:12.0}){mut v=>
@@ -946,8 +991,10 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
      }else{v.text("unknown","Sizes unavailable",dim)}
     }
     }
-    columns(mut v,s.browse_column,s.browse_descending)
-    let room=v.height()-208.0-if s.preview.len()>3{35.0}else{0.0}
+    columns(mut v,s,s.browse_column,s.browse_descending)
+    let reserved=if s.checked.is_empty(){0.0}else{46.0}
+    let notice=if s.note.is_empty(){0.0}else{26.0}
+    let room=v.height()-211.0-reserved-notice-if s.preview.len()>3{35.0}else{0.0}
     let visible=if room>38.0{(room/38.0).to_u64()}else{1}
     let end=if s.offset+40<s.names.len(){s.offset+40}else{s.names.len()}
     let limit=if end>s.offset+visible{end-s.offset-visible}else{0}
@@ -1042,7 +1089,7 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
      v.field("find","Filter by name",s.query,ui.FieldSpec{w:.Fill,h:.Fixed(35.0),style:search},|move q| .Filter(move q))
     }
     v.col("resultsTable",ui.Box{h:.Fill,gap:0.0,style:v.style(ui.Style{bg:.Some(color(0x192536)),radius:10.0,pad:ui.Insets.xy(0.0,5.0)})}){mut v=>
-    columns(mut v,s.sort_column,s.descending)
+    columns(mut v,s,s.sort_column,s.descending)
     v.rect("rule",ui.Box{w:.Fill,h:.Fixed(1.0),style:v.style(ui.Style{bg:.Some(color(0x304055))})})
     v.scroll("rows${s.page}",ui.Box{h:.Fill,gap:1.0,style:v.style(ui.Style{pad:ui.Insets.xy(16.0,3.0)})}){mut v=>
      if s.folder>0 && !s.largest {
@@ -1270,4 +1317,22 @@ fn install_brand(mut s:State,mut window:ui.Window) needs {Win,ui.WindowHost}{
  let bytes:Vec<u8> = Vec.filled(9216,0)
  let length=Win.brand_image(mut bytes.items.slice_mut(0,9216))
  if length==9216 {s.brand=window.upload_image(bytes[0..9216],48,48)}
+}
+
+test "page selection fills partial selections and keeps unrelated checks" {
+ let s=State {drives:[],nodes:[],todo:[],shown:[],entries:[],path:"C:\\"}
+ s.nodes.push(Node {name:"",parent:0,dir:true,first:1})
+ s.nodes.push(Node {name:"Folder",parent:0,dir:true,first:2})
+ s.nodes.push(Node {name:"Book.txt",parent:1,dir:false,size:20})
+ refresh(mut s)
+ s.checked.push(2)
+ toggle_page(mut s)
+ assert s.checked.len()==2
+ assert is_checked(s,1)
+ toggle_page(mut s)
+ assert s.checked.len()==1
+ assert is_checked(s,2)
+ s.scanning=true
+ toggle_page(mut s)
+ assert s.checked.len()==1
 }
