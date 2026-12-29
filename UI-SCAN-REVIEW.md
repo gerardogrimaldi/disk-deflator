@@ -6,7 +6,7 @@ Reviewed the portable Windows build on 2026-12-29 at 150 percent scale.
 
 | Scenario | Result |
 | --- | --- |
-| USB attached | Detected real NTFS removable E alongside fixed C. Both cards fit at 1120 x 740 and 860 x 630 logical pixels. Additional drives have page controls. |
+| USB attached | Detected real NTFS removable E alongside fixed C. Both cards fit at 1120 x 740 and 860 x 630 logical pixels. C, D and E were subsequently verified together at both sizes. Additional drives stack vertically and the sidebar scrolls below the app title. |
 | Arrival during use | A temporary X drive mapping appeared automatically, with a toast. It did not replace the active view or trigger a new scan. DriveWatch queries metadata every two seconds. |
 | Active volume removed | Removing the test mapping cleared its rows, active scan context and old paths, and returned to Storage overview. The test mapping was cleaned up. |
 | Drive letter reuse | Unit tests cover different volume tokens at the same letter, state invalidation and pending confirmation reset. Cache writes compare the current token with the scan token. |

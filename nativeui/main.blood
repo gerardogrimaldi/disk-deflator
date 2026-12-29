@@ -32,7 +32,7 @@ pub struct State {
  cached:bool=false, cache_dirty:bool=false, checkpoint:bool=false,
  dirs_changed:bool=false, queue:u64=0,dialog:u64=0,target:str="",target_id:u64=0,target_dir:bool=false,target_size:u64=0,first:u64=0,grab:f32=0.0,offset:u64=0,browsing:bool=false, preview:str="", listing:Vec<PreviewEntry> = [], names:Vec<PreviewEntry> = [], folders:bool=false,
  shortcut:str="", live:bool=false, stale:bool=false, last:str="", changes:Vec<str> = [], freeids:Vec<u64> = [], head:u64=0,
- volume:u64=0,drive_page:u64=0,drives: Vec<Drive>, nodes: Vec<Node>, todo: Vec<u64>, shown: Vec<Hit>,
+ volume:u64=0,drives: Vec<Drive>, nodes: Vec<Node>, todo: Vec<u64>, shown: Vec<Hit>,
  entries: Vec<std.sys.DirEntry>, cursor: u64 = 0, active: u64 = 0,
  path: str = "", note: str = "", toast:str="", toast_id:u64=0, issue:u32=0, blocked_path:str="", blocked_id:u64=0, query: str = "",
  folder: u64 = 0, selected: u64 = 0, page: u64 = 0,
@@ -41,7 +41,7 @@ pub struct State {
 }
 
 pub enum Msg {
- DismissToast(u64), Remedy(u32), Check(u64), TogglePage, ClearChecked, CopyChecked, RecycleChecked, Choice(u64), ItemMenu(str,u64,bool), CopyPath(str), FileAt(u64), Checkpoint(u64), Slide(u64,f32),More(u64),Auto, Browse(str), RefreshDrives, Folders, DriveAt(str,u64), DriveWatch, DrivePage(u64), Pick(u32), Start(str), Tick(u64), Poll(u64), Stop, Up, Largest, Sort(u64), Page(u64),
+ DismissToast(u64), Remedy(u32), Check(u64), TogglePage, ClearChecked, CopyChecked, RecycleChecked, Choice(u64), ItemMenu(str,u64,bool), CopyPath(str), FileAt(u64), Checkpoint(u64), Slide(u64,f32),More(u64),Auto, Browse(str), RefreshDrives, Folders, DriveAt(str,u64), DriveWatch, Pick(u32), Start(str), Tick(u64), Poll(u64), Stop, Up, Largest, Sort(u64), Page(u64),
  Select(u64), Enter, Filter(str), Act(u32), Refresh
 }
 fn disks() -> Vec<Drive> needs { Win } {
@@ -88,7 +88,6 @@ fn detect_drives(mut s:State) needs {Win}{
   if new_drive && !lost && s.issue==0 {s.note="Drive ${d.path} connected"}
  }
  s.drives=move next
- if s.drive_page>=s.drives.len(){s.drive_page=0}
  if lost {let _closed=Win.watch("");reset_volume(mut s)}
 }
 fn units(n: u64) -> str {
@@ -796,7 +795,6 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
   }
   .Slide(n,g)=>{s.first=n;s.grab=g}
   .More(n)=>{if n<s.names.len(){s.offset=n;s.first=0;s.selected=0}}
-  .DrivePage(index)=>{if index<s.drives.len(){s.drive_page=index}}
   .DriveWatch=>{detect_drives(mut s);cmds.after(std.time.millis(2000),Msg.DriveWatch)}
   .Auto=>{cmds.after(std.time.millis(2000),Msg.DriveWatch);if s.nodes.is_empty(){let path=s.preview.clone();automatic(mut s,path,mut cmds)}}
   .Browse(path)=>automatic(mut s,path,mut cmds)
@@ -1181,21 +1179,14 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
     v.text("name","Disk Deflator",heading)
    }
    let section=font(mut v,0x98abc4,12.0)
-   let per_page:u64=if !s.shortcut.is_empty() && s.path!=s.shortcut {1}else{2}
-   let start=if s.drive_page<s.drives.len(){s.drive_page/per_page*per_page}else{0}
-   v.row("disks",ui.Box{align:.Center,gap:5.0,h:.Fixed(22.0)}){mut v=>
-    v.text_box("title","Drives (${s.drives.len()})",.Fill,.Hug,section)
-    let arrow=v.style(ui.Style{bg:.Some(color(0x203145)),hover_bg:.Some(color(0x324963)),color:.Some(color(0xddeaff)),radius:5.0,text_align:.Some(.Center)})
-    if start>0 {v.button_box("prev","<",.Fixed(28.0),.Fixed(22.0),arrow,.DrivePage(start-per_page))}
-    if start+per_page<s.drives.len(){v.button_box("next",">",.Fixed(28.0),.Fixed(22.0),arrow,.DrivePage(start+per_page))}
-   }
-   v.col("volume",ui.Box{h:.Fill,gap:6.0}){mut v=>
-   for i in start..start+per_page {
-    if i>=s.drives.len(){break}
+   let dense=s.drives.len()>=3 && v.height()<800.0
+   v.scroll("sidebarContent",ui.Box{h:.Fill,gap:if compact{3.0}else{6.0}}){mut v=>
+   v.text("disks","Drives (${s.drives.len()})",section)
+   for i in 0..s.drives.len() {
     let d=s.drives[i]
     let active=if s.browsing{s.preview.starts_with(d.path)}else{s.path.starts_with(d.path)}
-    let tile=v.style(ui.Style{bg:.Some(color(if active{0x1b3040}else{0x192536})),radius:9.0,pad:ui.Insets.xy(10.0,8.0)})
-    v.col("drive${d.token}-$i",ui.Box{gap:6.0,style:tile}){mut v=>
+    let tile=v.style(ui.Style{bg:.Some(color(if active{0x1b3040}else{0x192536})),radius:9.0,pad:ui.Insets.xy(10.0,if dense{5.0}else{8.0})})
+    v.col("drive${d.token}-${d.path}",ui.Box{gap:if dense{3.0}else{6.0},style:tile}){mut v=>
      v.row("driveActions",ui.Box{gap:6.0,align:.Center}){mut v=>
       let browse_style=v.style(ui.Style{bg:.Some(color(if active{0x56e3bc}else{0x26394f})),hover_bg:.Some(color(if active{0x80f1d1}else{0x36516c})),radius:6.0,pad:ui.Insets.xy(8.0,4.0),font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD),color:.Some(color(if active{0x102232}else{0xe2edfa}))})
       let scan_style=v.style(ui.Style{bg:.Some(color(0x293d54)),hover_bg:.Some(color(0x36516c)),radius:6.0,text_align:.Some(.Center),font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD),color:.Some(color(0xe2edfa))})
@@ -1205,7 +1196,7 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
      bar(mut v,d.total-d.free,d.total,186.0,if d.free<d.total/10{0xff846f}else{0x56e3bc})
      v.text("free","${units(d.free)} free of ${units(d.total)}",section)
     }
-   }}
+   }
    if !s.shortcut.is_empty() && s.path!=s.shortcut {btn(mut v,"target","Scan supplied folder",.Start(s.shortcut.clone()),true)}
    v.text("locations","Locations",section)
    sidebar_button(mut v,"folder","Choose folder",.Pick(0),"folder.fill",0x102232,true)
@@ -1217,6 +1208,7 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
    sidebar_button(mut v,"bin","Recycle Bin",.Act(1),"trash",0xffaf92,false)
    sidebar_button(mut v,"settings","Storage settings",.Act(2),"gearshape",0x93afce,false)
    sidebar_button(mut v,"reload","Refresh drives",.RefreshDrives,"arrow.clockwise",0x93afce,false)
+   }
   }
   v.col("main",ui.Box{h:.Fill,gap:if s.browsing{0.0}else{13.0},style:v.style(ui.Style{pad:ui.Insets.xy(if s.browsing{0.0}else{22.0},if s.browsing{0.0}else{22.0})})}){mut v=>
    if s.browsing {
