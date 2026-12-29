@@ -72,3 +72,9 @@ Build.ps1 sets the packaged PE32+ subsystem to Windows GUI after icon embedding.
 
 File clicks stay in Browse. Refresh preserves browsing position, and a shrinking list falls back to the last populated page. Folder, view and filter changes clear hidden checks. Paging and sorting preserve batch checks. A live move out of the current folder clears stale actions. Batch confirmation compares the current indexed IDs, paths, sizes, modification times and skipped counts with the reviewed selection before calling Windows. This is an index check, not a guarantee against external changes.
 Verified Refresh at the bottom of C drive with a file selected. Build passed ten Blood tests, lint and CLI/MCP smoke checks. Missed watcher events remain a separate issue.
+
+## Navigation consistency
+
+My files, Program Files and the folder picker open Browse. View results explicitly opens the indexed results view. Browse folders returns from results or progress. Refresh drives only updates volume data. Browser rescans retain the active folder and viewport. Results rescans restore the directory by path after rebuilding the index. A new scan target resets the return path so Stop cannot navigate back to a different drive.
+
+12 tests, lint, CLI and MCP smoke passed. Verified a My files round trip and Refresh drives with the browser scrolled down. No full disk rescan or physical second-drive test was run. Watcher missed-event handling still needs work.
