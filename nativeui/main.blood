@@ -692,13 +692,41 @@ fn check_box(mut v:ui.View<Msg>,s:State,id:u64,style:ui.StyleId){
   }
  }
 }
-fn address(mut v:ui.View<Msg>,path:str,style:ui.StyleId){
- v.row("address",ui.Box{gap:9.0,align:.Center}){mut v=>
-  v.text_box("path",path,.Fill,.Fixed(36.0),style)
-  btn(mut v,"copy","Copy path",.CopyPath(path.clone()),false)
+
+fn navigation_bar(mut v:ui.View<Msg>,s:State,body:ui.StyleId,dim:ui.StyleId,accent:ui.StyleId){
+ let path=if s.browsing {s.preview.clone()}else if s.scanning || s.nodes.is_empty() || s.largest {s.path.clone()}else{full(s,s.folder)}
+ let status=if s.scanning {
+  "Reading disk   /   ${s.files} files   /   ${units(s.bytes)} counted"
+ }else if s.stale {"Changes missed   /   Rescan to refresh"}
+ else if s.nodes.is_empty() {"Ready   /   Choose a drive or folder"}
+ else if !s.live {"Live updates unavailable"}
+ else if s.last.is_empty() {"Watching for changes"}
+ else {"Watching   /   Last change: ${s.last}"}
+ let back:Option<Msg> = if s.browsing {
+  if s.preview.len()>3 {.Some(.Browse(parent_path(s.preview)))}else{.None}
+ }else if !s.scanning && !s.nodes.is_empty() && (s.largest || s.folder>0) {.Some(.Up)}else{.None}
+ let offset=if s.browsing {s.offset}else{s.page}
+ let count=if s.browsing {s.names.len()}else{s.shown.len()}
+ let panel=v.style(ui.Style{bg:.Some(color(0x192536)),border:.Some(color(0x32455d)),border_w:1.0,radius:8.0,pad:ui.Insets.xy(12.0,8.0)})
+ v.col("navigator",ui.Box{w:.Fill,gap:6.0,style:panel}){mut v=>
+  if !path.is_empty(){
+   v.row("address",ui.Box{gap:8.0,align:.Center}){mut v=>
+    if back is .Some(up) {btn(mut v,"up","Up",up,false)}
+    v.text_box("path",path,.Fill,.Fixed(32.0),body)
+    btn(mut v,"copy","Copy path",.CopyPath(path.clone()),false)
+   }
+  }
+  v.row("status",ui.Box{gap:8.0,align:.Center}){mut v=>
+   v.text_box("activity",status,.Fill,.Fixed(28.0),if s.scanning || s.stale {accent}else{dim})
+   if s.scanning {btn(mut v,"stop","Stop scan",.Stop,false)}
+   if count>40 {
+    if offset>=40 {btn(mut v,"prev","Previous",if s.browsing {.More(offset-40)}else{.Page(offset-40)},false)}
+    v.text("page","Page ${offset/40+1} / ${(count+39)/40}",dim)
+    if offset+40<count {btn(mut v,"next","Next",if s.browsing {.More(offset+40)}else{.Page(offset+40)},false)}
+   }
+  }
  }
 }
-
 fn date_label(stamp:u64)->str {
  if stamp==0 {return "-"}
  let year=stamp/100000000
@@ -783,10 +811,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
   v.col("main",ui.Box{h:.Fill,gap:13.0,style:v.style(ui.Style{pad:ui.Insets.xy(22.0,22.0)})}){mut v=>
    if s.browsing {
     v.text("head","Folders",heading)
-    address(mut v,s.preview,body)
     v.row("actions",ui.Box{gap:9.0,align:.Center}){mut v=>
-     if s.preview.len()>3 {btn(mut v,"parent","Up",.Browse(parent_path(s.preview)),false)}
-     if s.scanning {btn(mut v,"cancel","Stop scan",.Stop,false)}else{btn(mut v,"inspect",if s.nodes.is_empty() {"Calculate sizes"}else{"View files"},.Inspect,true)}
+     if !s.scanning {btn(mut v,"inspect",if s.nodes.is_empty() {"Calculate sizes"}else{"View files"},.Inspect,true)}
      if !s.scanning && s.cached {btn(mut v,"rescan","Rescan",.Start(s.path.clone()),false)}
      btn(mut v,"reload","Refresh",.Refresh,false)
      if !s.nodes.is_empty(){btn(mut v,"back",if s.scanning {"Scan progress"}else{"Back to results"},.Back,false)}
@@ -825,13 +851,6 @@ fn draw(s: State, mut v: ui.View<Msg>) {
       }
      }
     }
-    if s.names.len()>40 {
-     v.row("paging",ui.Box{gap:10.0,align:.Center}){mut v=>
-      if s.offset>=40 {btn(mut v,"prev","Previous",.More(s.offset-40),false)}
-      v.text("page","Page ${s.offset/40+1}",dim)
-      if s.offset+40<s.names.len(){btn(mut v,"next","Next",.More(s.offset+40),false)}
-     }
-    }
    }else if s.nodes.is_empty(){
     v.text("head","Storage overview",heading)
     v.text("intro","Select a drive or choose a folder to inspect its contents.",dim)
@@ -852,18 +871,14 @@ fn draw(s: State, mut v: ui.View<Msg>) {
      v.text("bytes",units(s.bytes),heading)
      v.text("files","${s.files} files read     /     ${s.todo.len()-s.queue} folders queued",body)
      v.text_box("active",full(s,s.active),.Fill,.Fixed(38.0),dim)
-     btn(mut v,"cancel","Stop scan",.Stop,true)
     }
+    v.rect("space",ui.Box{h:.Fill})
    }else{
     let t=s.nodes[if s.largest {0}else{s.folder}]
     v.text("head",if s.largest {"Largest files"}else{"Files and folders"},heading)
-    address(mut v,full(s,if s.largest {0}else{s.folder}),body)
-    v.text("stats","${units(t.size)} logical     /     ${t.count} files     /     ${t.skipped} skipped",accent)
-    let status=if !s.live {"Live updates stopped. Rescan manually."}else if s.stale {"Some changes missed. Rescan manually."}else if s.last.is_empty() {"Live   /   Watching for changes"}else{"Live   /   Last change: ${s.last}"}
-    v.text_box("live",status,.Fill,.Fixed(22.0),dim)
+    v.text("stats","${s.shown.len()} results   /   ${units(t.size)} logical     /     ${t.count} files     /     ${t.skipped} skipped",accent)
     if s.cached {v.text("cached","Saved sizes. Changes while closed may require Rescan.",dim)}
     v.row("controls",ui.Box{gap:8.0,align:.Center}){mut v=>
-     btn(mut v,"up","Up",.Up,false)
      btn(mut v,"dirs",if s.folders {"All items"}else{"Folders only"},.Folders,s.folders)
      btn(mut v,"large",if s.largest {"All items"}else{"Largest files"},.Largest,s.largest)
      btn(mut v,"redo","Rescan",.Start(s.path.clone()),false)
@@ -891,11 +906,6 @@ fn draw(s: State, mut v: ui.View<Msg>) {
       }
      }
     }
-    v.row("pages",ui.Box{gap:10.0,align:.Center}){mut v=>
-     if s.page>=40{btn(mut v,"prev","Previous",.Page(s.page-40),false)}
-     v.text("count","${s.shown.len()} results    /    Page ${s.page/40+1}",dim)
-     if s.page+40<s.shown.len(){btn(mut v,"next","Next",.Page(s.page+40),false)}
-    }
     if s.selected>0{
      let n=s.nodes[s.selected]
      v.text_box("sel",full(s,s.selected),.Fill,.Fixed(26.0),body)
@@ -908,7 +918,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     }else{v.text("tip","Select an item to inspect it. Select a folder twice to open it.",dim)}
    }
    selection_controls(mut v,s,body)
-   if !s.note.is_empty(){v.text_box("note",s.note,.Fill,.Fixed(34.0),accent)}
+   if !s.note.is_empty(){v.text_box("note",s.note,.Fill,.Fixed(26.0),accent)}
+   navigation_bar(mut v,s,body,dim,accent)
   }
  }
 }
@@ -947,7 +958,7 @@ pub fn main() -> u8 {
   return 0
  }
  if args.len()>0 && args[0].starts_with("--") {
-  std.sys.Stdio.write_out("Disk Deflator 1.0.4 | --drives | --report PATH | --list PATH | --largest PATH\n") catch {std.sys.IoError { .. }=>{return 3}}
+  std.sys.Stdio.write_out("Disk Deflator 1.0.5 | --drives | --report PATH | --list PATH | --largest PATH\n") catch {std.sys.IoError { .. }=>{return 3}}
   return if args[0]=="--help" {0}else{2}
  }
  if args.len()==1 && args[0].len()>=3 {s.shortcut=args[0].clone()}
