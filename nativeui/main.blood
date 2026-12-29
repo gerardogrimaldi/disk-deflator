@@ -1038,11 +1038,21 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
      btn(mut v,"dirs",if s.folders {"All items"}else{"Folders only"},.Folders,s.folders)
      btn(mut v,"large",if s.largest {"All items"}else{"Largest files"},.Largest,s.largest)
      btn(mut v,"redo","Rescan",.Start(s.path.clone()),false)
-     v.field("find","Filter by name",s.query,ui.FieldSpec{w:.Fill,h:.Fixed(32.0),style:body},|move q| .Filter(move q))
+     let search=v.style(ui.Style{bg:.Some(color(0x192536)),radius:7.0,pad:ui.Insets.xy(12.0,6.0),color:.Some(color(0xdce8f6)),font:ui.Font.sized(14.0,ui.FACE_SEMIBOLD)})
+     v.field("find","Filter by name",s.query,ui.FieldSpec{w:.Fill,h:.Fixed(35.0),style:search},|move q| .Filter(move q))
     }
+    v.col("resultsTable",ui.Box{h:.Fill,gap:0.0,style:v.style(ui.Style{bg:.Some(color(0x192536)),radius:10.0,pad:ui.Insets.xy(0.0,5.0)})}){mut v=>
     columns(mut v,s.sort_column,s.descending)
-    v.scroll("rows${s.page}",ui.Box{h:.Fill,gap:1.0,style:card}){mut v=>
-     if s.folder>0 && !s.largest {btn(mut v,"parent","..   Parent folder",.Up,false)}
+    v.rect("rule",ui.Box{w:.Fill,h:.Fixed(1.0),style:v.style(ui.Style{bg:.Some(color(0x304055))})})
+    v.scroll("rows${s.page}",ui.Box{h:.Fill,gap:1.0,style:v.style(ui.Style{pad:ui.Insets.xy(16.0,3.0)})}){mut v=>
+     if s.folder>0 && !s.largest {
+      v.row("parent",ui.Box{gap:12.0,align:.Center,h:.Fixed(39.0)}){mut v=>
+       v.rect("indent",ui.Box{w:.Fixed(34.0),h:.Fixed(1.0)})
+       v.system_symbol_styled("up","arrow.uturn.backward",18.0,15.0,2,.Color{color:color(0x92b3d9)},v.style(ui.Style{}))
+       let link=v.style(ui.Style{bg:.Some(color(0x192536)),hover_bg:.Some(color(0x293e54)),color:.Some(color(0xb4cbea)),pad:ui.Insets.xy(9.0,7.0),radius:5.0,font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD)})
+       v.button_box("back","Parent folder",.Fill,.Fixed(34.0),link,.Up)
+      }
+     }
      if s.shown.is_empty() {v.text("empty","No matching entries",dim)}
      for k in s.page..s.page+40{
       if k>=s.shown.len(){break}
@@ -1062,7 +1072,7 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
       }
      }
     }
-
+    }
    }
    selection_controls(mut v,s,body)
    if !s.note.is_empty(){v.text_box("note",s.note,.Fill,.Fixed(26.0),accent)}
