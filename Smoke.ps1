@@ -1,11 +1,13 @@
 $ErrorActionPreference='Stop'
 $dir=Join-Path $PSScriptRoot portable
 $tool=Join-Path $dir DiskDeflator.ps1
+$image=[IO.File]::ReadAllBytes("$dir\Disk Deflator.exe")
+if([BitConverter]::ToUInt16($image,([BitConverter]::ToInt32($image,60)+92)) -ne 2){throw 'GUI must launch without a console'}
 $case=Join-Path $env:TEMP ('deflator-test-'+[guid]::NewGuid())
 $null=New-Item -ItemType Directory -Path $case
 try {
  [IO.File]::WriteAllBytes("$case\sample.bin",[byte[]](1,2,3))
- $r=& "$dir\Disk Deflator.exe" --report $case
+ $r=& "$dir\Disk Deflator.exe" --report $case | ForEach-Object {$_}
  if($r -ne '3 bytes, 1 files, 0 skipped'){throw "Bad CLI result $r"}
  $requests=@(
   @{id=1;method='initialize';params=@{protocolVersion='2025-06-18'}}

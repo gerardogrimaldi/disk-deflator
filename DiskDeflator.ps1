@@ -56,7 +56,7 @@ function Update-Deflator([bool]$install) {
 }
 function Read-Disk([string]$op,[string]$folder,[int]$limit=100){
  if($op -cnotin 'drives','list','report','largest'){throw 'Unknown tool'}
- if($op -eq 'drives'){$rows=@(& $exe --drives)}
+ if($op -eq 'drives'){$rows=@(& $exe --drives | ForEach-Object {$_})}
  else {
   if($folder -notmatch '^[A-Za-z]:\\' -or !(Test-Path -LiteralPath $folder -PathType Container)){throw 'Supply an existing local absolute directory'}
   $item=Get-Item -LiteralPath $folder -Force

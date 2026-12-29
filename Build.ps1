@@ -10,8 +10,18 @@ try {
  & blood.exe build --release -o DiskDeflator.exe
  if($LASTEXITCODE){throw 'Build failed'}
  & ..\InstallIcon.ps1 -Executable .\DiskDeflator.exe
+ # Blood links a console application. Preserve its CRT entry point and redirectable
+ # stdout, but let Explorer launch the desktop UI without creating a console.
+ $binary=(Resolve-Path .\DiskDeflator.exe).Path
+ $image=[IO.File]::ReadAllBytes($binary)
+ $pe=[BitConverter]::ToInt32($image,60)
+ if([BitConverter]::ToUInt32($image,$pe) -ne 0x4550 -or [BitConverter]::ToUInt16($image,$pe+24) -ne 0x20b){throw 'Expected PE32+ executable'}
+ $subsystem=$pe+24+68
+ if([BitConverter]::ToUInt16($image,$subsystem) -notin 2,3){throw 'Unexpected subsystem'}
+ $image[$subsystem]=2
+ [IO.File]::WriteAllBytes($binary,$image)
  if(Test-Path ..\testdata\link){
-  $out=& .\DiskDeflator.exe --report "$PSScriptRoot\testdata"
+  $out=& .\DiskDeflator.exe --report "$PSScriptRoot\testdata" | ForEach-Object {$_}
   if($out -ne '7 bytes, 1 files, 1 skipped'){throw "Unexpected scan result $out"}
  }
 } finally {Pop-Location}

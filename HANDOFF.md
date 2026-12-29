@@ -63,3 +63,7 @@ Results now use the same folder and document icons as Browse. With one result se
 Both headers toggle indexed items on the current 40-row page. A partial selection shows a minus. Selection survives page switches. Clear removes the full selection. The browser reserves space for the batch toolbar and status note.
 
 After the Blood confirmation and path validation, single and batch actions use Windows IFileOperation with recycling and the elevation prompt flag. Do not silently force permanent deletion or bypass protected paths. Locked files may need Check locks. The OS may cancel or partially complete a batch. Test actual UAC and batch behavior with disposable fixtures. Verified a single disposable file recycled, a size mismatch rejected, and header select and clear in the running app. Seven tests, lint and CLI/MCP smoke checks passed. The missed-change status is still under investigation.
+
+## Console-free desktop startup
+
+Build.ps1 sets the packaged PE32+ subsystem to Windows GUI after icon embedding. Keep explicit pipelines when capturing command output from the GUI executable in PowerShell. Use portable\dd.cmd for interactive CLI or MCP. Smoke.ps1 verifies the subsystem and CLI/MCP output. The local desktop shortcut now includes -WindowStyle Hidden for its PowerShell updater. Existing running console builds need to exit normally for their terminal to disappear.
