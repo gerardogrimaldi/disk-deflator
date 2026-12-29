@@ -98,9 +98,7 @@ uint32_t dd_action(uint32_t op,const char *s,size_t len,uint64_t size,uint32_t f
  }
  if(op==4){locks(w,p);return 0;}
  if(op!=5||!safe(p,size,folder))return 2;
- wchar_t msg[600];swprintf_s(msg,600,L"Move %s to the Recycle Bin?\n\n%s\n\nCancel if Windows offers permanent deletion.",folder?L"this folder and all its contents":L"this file",p);
- if(MessageBoxW(w,msg,L"Disk Deflator",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return 0;
- if(!safe(p,size,folder))return 2;
+ /* Blood confirms deletion before this call. Keep native validation above. */
  SHFILEOPSTRUCTW f={0};f.hwnd=w;f.wFunc=FO_DELETE;f.pFrom=p;f.fFlags=FOF_ALLOWUNDO;
  int result=SHFileOperationW(&f);
  if(result&&!folder)locks(w,p);
@@ -205,27 +203,6 @@ uint32_t dd_copy_path(const char *text, size_t length) {
     return copied;
 }
 
-uint32_t dd_item_menu(uint32_t flags) {
-    HWND window = GetActiveWindow();
-    if (!window) return 0;
-    HMENU menu = CreatePopupMenu();
-    if (!menu) return 0;
-    if (flags & 1) AppendMenuW(menu, MF_STRING, 1, L"Open folder");
-    AppendMenuW(menu, MF_STRING, 2, L"Show in Explorer");
-    AppendMenuW(menu, MF_STRING, 3, L"Copy path");
-    if (!(flags & 1)) AppendMenuW(menu, MF_STRING, 4, L"Check locks");
-    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(menu, MF_STRING | ((flags & 2) ? MF_ENABLED : MF_GRAYED), 5, L"Move to Recycle Bin...");
-    POINT point;
-    UINT action = 0;
-    if (GetCursorPos(&point)) {
-        action = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-            point.x, point.y, window, NULL);
-    }
-    DestroyMenu(menu);
-    return action;
-}
-
 #include <stdlib.h>
 
 static BOOL validate_recycle_batch(wchar_t *paths, const uint64_t *metadata, size_t count) {
@@ -255,14 +232,7 @@ uint32_t dd_recycle_batch(const char *paths, size_t length, const uint64_t *meta
     if (start != length || !validate_recycle_batch(items, metadata, count)) goto done;
 
     HWND window = GetActiveWindow();
-    wchar_t message[280];
-    swprintf_s(message, 280, L"Move %zu selected items to the Recycle Bin?\n\n"
-        L"Selected folders include all their contents. Cancel if Windows offers permanent deletion.", count);
-    if (MessageBoxW(window, message, L"Disk Deflator", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) {
-        result = 0;
-        goto done;
-    }
-    if (!validate_recycle_batch(items, metadata, count)) goto done;
+    /* The native validation above follows the in-app warning. */
     SHFILEOPSTRUCTW request = {0};
     request.hwnd = window;
     request.wFunc = FO_DELETE;

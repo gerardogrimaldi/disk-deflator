@@ -39,3 +39,11 @@ MCP uses PowerShell stdio. Preserve the explicit read-only allowlist and keep di
 Base d0bf3f6 on local main preserves the prior sidebar. The branch keeps version 1.0.7 for preview. Run the portable executable directly. Sidebar actions use flat resting backgrounds, hover feedback and a single mint primary action. Folder and document symbols distinguish file types. Tighter rows and a path icon keep navigation compact. Logic, cache format and CLI are unchanged.
 
 Verified the running portable build at 1680 x 1110 with cached C drive data, live watching, folder rows, path bar and app icon. Six tests, lint, check and CLI/MCP smoke passed. If packaging fails during Replace, close old preview instances before rebuilding. Still check multiple volumes, long names and narrow windows interactively. No remote push or release for this preview.
+
+## Docked browser and themed actions
+
+The Folders table runs to the sidebar, right edge and status bar. Headers stay fixed. The summary distinguishes cached and incomplete sizes. The right-hand scrollbar supports dragging, track clicks and wheel input within each 40-item page. Check the viewport allowance if toolbar height changes.
+
+Right-click opens the Blood actions dialog. Delete and Delete selected require a second warning. Keep the confirmation and initial action horizontally separated. Native win.c checks paths immediately before requesting Windows recycling. Never bypass the Blood warning when adding entry points. Windows may still prompt for permanent deletion. Cancel that prompt to keep recovery possible.
+
+Tested drag to end, wheel up, sorting, folder menu, warning and Cancel. No destructive operation tested. Build.ps1 passed lint, six tests and CLI/MCP smoke. Check batch warnings, long paths, and resize behavior in future QA.

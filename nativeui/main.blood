@@ -3,7 +3,6 @@ namespace nativeui
 extern service Win {
  fn brand_image(mut out:[u8])->u64 = "dd_brand_image";
  fn recycle_batch(paths:[u8],fields:[u64])->u32 = "dd_recycle_batch";
- fn item_menu(flags:u32)->u32 = "dd_item_menu";
  fn copy_path(path:[u8])->u32 = "dd_copy_path";
  fn modified(path:[u8])->u64 = "dd_modified";
  fn cache_open(path:[u8],writing:u32)->u32 = "dd_cache_open";
@@ -31,7 +30,7 @@ pub struct State {
  brand:ui.ImageId=ui.ImageId.none(),
  checked:Vec<u64> = [],
  cached:bool=false, cache_dirty:bool=false, checkpoint:bool=false,
- dirs_changed:bool=false, queue:u64=0,first:u64=0,grab:f32=0.0,offset:u64=0,browsing:bool=false, preview:str="", names:Vec<PreviewEntry> = [], folders:bool=false,
+ dirs_changed:bool=false, queue:u64=0,dialog:u64=0,target:str="",target_id:u64=0,target_dir:bool=false,target_size:u64=0,first:u64=0,grab:f32=0.0,offset:u64=0,browsing:bool=false, preview:str="", names:Vec<PreviewEntry> = [], folders:bool=false,
  shortcut:str="", live:bool=false, stale:bool=false, last:str="", changes:Vec<str> = [], freeids:Vec<u64> = [], head:u64=0,
  drives: Vec<Drive>, nodes: Vec<Node>, todo: Vec<u64>, shown: Vec<Hit>,
  entries: Vec<std.sys.DirEntry>, cursor: u64 = 0, active: u64 = 0,
@@ -42,7 +41,7 @@ pub struct State {
 }
 
 pub enum Msg {
- Check(u64), ClearChecked, CopyChecked, RecycleChecked, ItemMenu(str,u64,bool), CopyPath(str), FileAt(u64), Checkpoint(u64), Slide(u64,f32),More(u64),Auto, Inspect, Browse(str), Back, Folders, DriveAt(u64), Pick(u32), Start(str), Tick(u64), Poll(u64), Stop, Up, Largest, Sort(u64), Page(u64),
+ Check(u64), ClearChecked, CopyChecked, RecycleChecked, Choice(u64), ItemMenu(str,u64,bool), CopyPath(str), FileAt(u64), Checkpoint(u64), Slide(u64,f32),More(u64),Auto, Inspect, Browse(str), Back, Folders, DriveAt(u64), Pick(u32), Start(str), Tick(u64), Poll(u64), Stop, Up, Largest, Sort(u64), Page(u64),
  Select(u64), Enter, Filter(str), Act(u32), Refresh
 }
 fn disks() -> Vec<Drive> needs { Win } {
@@ -554,6 +553,15 @@ fn choose(mut s:State,path:str,mut cmds:ui.Cmds<Msg>) needs {Win}{
  load_or_scan(mut s,path,mut cmds)
 }
 fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Win } {
+ if s.dialog!=0 {
+  match msg {
+   .Choice(_)=>{}
+   .Tick(_)=>{}
+   .Poll(_)=>{}
+   .Checkpoint(_)=>{}
+   _=>{return}
+  }
+ }
  match move msg {
   .Check(id)=>{
    if !s.scanning && id>0 && id<s.nodes.len() && !s.nodes[id].name.is_empty(){
@@ -566,18 +574,28 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, W
    for id in s.checked {if paths.is_empty(){paths=full(s,id)}else{paths="$paths\r\n${full(s,id)}"}}
    if !paths.is_empty() && Win.copy_path(paths)==1 {s.note="Selected paths copied"}else{s.note="Clipboard unavailable"}
   }
-  .RecycleChecked=>recycle_selection(mut s,mut cmds)
+  .RecycleChecked=>{if !s.scanning && !s.checked.is_empty(){s.dialog=3}}
   .ItemMenu(path,id,dir)=>{
-   let cleanup=id>0 && !s.scanning && s.nodes[id].skipped==0
-   let flags:u32=(if dir {1}else{0})+(if cleanup {2}else{0})
-   match Win.item_menu(flags) {
+   s.target=path;s.target_dir=dir;s.target_id=id;s.dialog=1
+   s.target_size=if id>0 && id<s.nodes.len(){s.nodes[id].size}else{0}
+  }
+  .Choice(choice)=>{
+   let mode=s.dialog
+   s.dialog=0
+   let id=s.target_id
+   let path=s.target.clone()
+   let cleanup=id>0 && id<s.nodes.len() && !s.scanning && !s.nodes[id].name.is_empty() && s.nodes[id].skipped==0 && s.nodes[id].size==s.target_size && s.nodes[id].dir==s.target_dir && full(s,id)==path
+   if mode==3 && choice==6 {recycle_selection(mut s,mut cmds)}
+   else if mode==2 && choice==6 {
+    if cleanup {s.selected=id;item_action(mut s,5,mut cmds)}else{s.note="Item changed. Refresh and try again."}
+   }else if mode==1 {match choice {
     1=>{if s.browsing {automatic(mut s,path,mut cmds)}else if id>0 {s.folder=id;s.largest=false;s.query="";refresh(mut s)}}
     2=>{let _result=Win.action(3,path,0,0)}
     3=>{if Win.copy_path(path)==1 {s.note="Path copied"}else{s.note="Clipboard unavailable"}}
     4=>{let _result=Win.action(4,path,0,0)}
-    5=>{if cleanup {s.selected=id;item_action(mut s,5,mut cmds)}}
+    5=>{if cleanup {s.dialog=2}else{s.note="Delete unavailable. Check the scan and refresh."}}
     _=>{}
-   }
+   }}
   }
   .CopyPath(path)=>{if Win.copy_path(path)==1 {s.note="Path copied"}else{s.note="Clipboard unavailable"}}
   .FileAt(id)=>{
@@ -632,7 +650,14 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, W
    s.note=""
   }}
   .Enter=>{if s.selected>0 && s.nodes[s.selected].dir {s.folder=s.selected;s.query="";refresh(mut s)}}
-  .Act(op)=>item_action(mut s,op,mut cmds)
+  .Act(op)=>{
+   if op==5 {
+    let id=s.selected
+    if id>0 && id<s.nodes.len() && !s.scanning {
+     s.target=full(s,id);s.target_id=id;s.target_dir=s.nodes[id].dir;s.target_size=s.nodes[id].size;s.dialog=2
+    }
+   }else{item_action(mut s,op,mut cmds)}
+  }
  }
 }
 
@@ -677,7 +702,7 @@ fn selection_controls(mut v:ui.View<Msg>,s:State,style:ui.StyleId){
    v.text("count","${s.checked.len()} selected",style)
    btn(mut v,"copy","Copy paths",.CopyChecked,false)
    btn(mut v,"clear","Clear",.ClearChecked,false)
-   btn(mut v,"recycle","Recycle selected...",.RecycleChecked,false)
+   btn(mut v,"recycle","Delete selected...",.RecycleChecked,false)
   }
  }
 }
@@ -790,6 +815,47 @@ fn bar(mut v:ui.View<Msg>,amt:u64,total:u64,width:f32,tint:u32){
  }
 }
 fn draw(s: State, mut v: ui.View<Msg>) {
+ v.stack("window",ui.Box{w:.Fill,h:.Fill}){mut v=>
+  workspace(s,mut v)
+  if s.dialog!=0 {
+   let shade=v.style(ui.Style{bg:.Some(ui.Color.from_rgb(0x030914,0.66))})
+   v.button_box("dismiss","",.Fill,.Fill,shade,.Choice(0))
+   v.key(.Escape,ui.Mods{},.Choice(0))
+   v.col("center",ui.Box{w:.Fill,h:.Fill,align:.Center,justify:.Center}){mut v=>
+    let title=font(mut v,0xf3f7ff,19.0)
+    let dim=font(mut v,0xb7c9df,14.0)
+    let warn=font(mut v,0xffbe99,14.0)
+    v.col("dialog${s.dialog}",ui.Box{w:.Fixed(432.0),gap:10.0,style:v.style(ui.Style{bg:.Some(color(0x141e2c)),border:.Some(color(0x35475f)),border_w:1.0,radius:13.0,pad:ui.Insets.xy(20.0,18.0)})}){mut v=>
+     if s.dialog==1 {
+      v.text("title",if s.target_dir{"Folder actions"}else{"File actions"},title)
+      v.text_box("path",s.target,.Fill,.Hug,dim)
+      if s.target_dir {sidebar_button(mut v,"open","Open folder",.Choice(1),"folder",0xffce78,false)}
+      sidebar_button(mut v,"show","Show in Explorer",.Choice(2),"arrow.up.right.square",0x93afce,false)
+      sidebar_button(mut v,"copy","Copy path",.Choice(3),"doc.on.doc",0x93afce,false)
+      if !s.target_dir {sidebar_button(mut v,"locks","Check locks",.Choice(4),"lock",0x93afce,false)}
+      let id=s.target_id
+      if id>0 && id<s.nodes.len() && !s.scanning && s.nodes[id].skipped==0 {
+       v.row("danger",ui.Box{w:.Fixed(180.0)}){mut v=>sidebar_button(mut v,"delete","Delete...",.Choice(5),"trash",0xff927a,false)}
+      }else{v.text("disabled","Delete requires a complete scan of this item.",warn)}
+      btn(mut v,"cancel","Cancel",.Choice(0),false)
+     }else{
+      v.text("title",if s.dialog==3{"Delete ${s.checked.len()} selected items?"}else if s.target_dir{"Delete folder?"}else{"Delete file?"},title)
+      if s.dialog==2 {v.text_box("path",s.target,.Fill,.Hug,dim)}
+      v.text("how","Windows will try to move the selection to the Recycle Bin.",dim)
+      if s.dialog==3 || s.target_dir {v.text("contents","This includes everything inside selected folders.",warn)}
+      v.text("warning","Cancel if Windows offers permanent deletion.",warn)
+      v.row("choices",ui.Box{w:.Fill,gap:12.0}){mut v=>
+       btn(mut v,"cancel","Cancel",.Choice(0),false)
+       v.rect("gap",ui.Box{w:.Fill,h:.Fixed(1.0)})
+       v.button_box("confirm","Delete",.Fixed(104.0),.Fixed(36.0),v.style(ui.Style{bg:.Some(color(0xb53948)),hover_bg:.Some(color(0xd34654)),radius:7.0,color:.Some(color(0xffffff)),text_align:.Some(.Center)}),.Choice(6))
+      }
+     }
+    }
+   }
+  }
+ }
+}
+fn workspace(s: State, mut v: ui.View<Msg>) {
  let dim=font(mut v,0xa7b7cf,13.0)
  let body=font(mut v,0xf2f6ff,14.0)
  let accent=font(mut v,0x55e6c1,13.0)
@@ -976,7 +1042,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
      v.row("actions",ui.Box{gap:8.0,align:.Center}){mut v=>
       if n.dir{btn(mut v,"open","Open folder",.Enter,true)}else{btn(mut v,"locks","Check locks",.Act(4),false)}
       btn(mut v,"show","Show in Explorer",.Act(3),false)
-      btn(mut v,"cleanup","Recycle...",.Act(5),false)
+      btn(mut v,"cleanup","Delete...",.Act(5),false)
       if n.dir{v.text("info","${n.count} files / ${n.skipped} skipped",dim)}
      }
     }else{v.text("tip","Select an item to inspect it. Select a folder twice to open it.",dim)}
