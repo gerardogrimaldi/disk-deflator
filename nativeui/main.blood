@@ -733,7 +733,8 @@ fn check_box(mut v:ui.View<Msg>,s:State,id:u64,style:ui.StyleId){
 
 
 fn navigation_bar(mut v:ui.View<Msg>,s:State,body:ui.StyleId,dim:ui.StyleId){
- let path=if s.browsing {s.preview.clone()}else if s.scanning || s.nodes.is_empty() || s.largest {s.path.clone()}else{full(s,s.folder)}
+ let selected= !s.browsing && !s.scanning && s.selected>0 && s.selected<s.nodes.len() && s.checked.is_empty()
+ let path=if selected {full(s,s.selected)}else if s.browsing {s.preview.clone()}else if s.scanning || s.nodes.is_empty() || s.largest {s.path.clone()}else{full(s,s.folder)}
  let status=if s.scanning {"Reading disk  /  ${s.files} files  /  ${units(s.bytes)}"}
  else if s.stale {"Changes missed. Rescan to refresh."}
  else if s.nodes.is_empty() {"Ready"}
@@ -750,9 +751,21 @@ fn navigation_bar(mut v:ui.View<Msg>,s:State,body:ui.StyleId,dim:ui.StyleId){
  v.rect("status-divider",ui.Box{w:.Fill,h:.Fixed(1.0),style:v.style(ui.Style{bg:.Some(color(0x29374b))})})
  v.row("navigator",ui.Box{w:.Fill,h:.Fixed(42.0),align:.Center,gap:10.0,style:surface}){mut v=>
   if back is .Some(up) {v.button_box("up","Up",.Fixed(40.0),.Fixed(28.0),control,up)}
-  v.system_symbol_styled("pathmark","folder",18.0,15.0,2,.Color{color:color(0x89caff)},v.style(ui.Style{}))
+  v.system_symbol_styled("pathmark",if selected && !s.nodes[s.selected].dir{"doc.text"}else{"folder"},18.0,15.0,2,.Color{color:color(0x89caff)},v.style(ui.Style{}))
   v.text_box("path",if path.is_empty() {"Choose a drive or folder"}else{path.clone()},.Fill,.Fixed(22.0),body)
   if !path.is_empty(){v.button_box("copy","Copy path",.Fixed(80.0),.Fixed(28.0),control,.CopyPath(path.clone()))}
+  if selected {
+   let item=s.nodes[s.selected]
+   if v.width()>1080.0 && count<=40 {
+    v.text("details",if item.dir{"${item.count} files / ${item.skipped} skipped"}else{units(item.size)},dim)
+   }
+   let primary=v.style(ui.Style{bg:.Some(color(0x203c42)),hover_bg:.Some(color(0x284b50)),color:.Some(color(0x6ee9c7)),radius:6.0,font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD),text_align:.Some(.Center)})
+   let danger=v.style(ui.Style{hover_bg:.Some(color(0x482a34)),bg:.Some(color(0x141e2c)),color:.Some(color(0xff998e)),radius:6.0,font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD),text_align:.Some(.Center)})
+   if item.dir {v.button_box("open","Open folder",.Fixed(94.0),.Fixed(28.0),primary,.Enter)}
+   else {v.button_box("locks","Check locks",.Fixed(94.0),.Fixed(28.0),primary,.Act(4))}
+   v.button_box("show","Explorer",.Fixed(72.0),.Fixed(28.0),control,.Act(3))
+   if item.skipped==0 {v.button_box("cleanup","Delete...",.Fixed(68.0),.Fixed(28.0),danger,.Act(5))}
+  }
   if count>40 {
    if offset>=40 {v.button_box("prev","<",.Fixed(28.0),.Fixed(28.0),control,if s.browsing {.More(offset-40)}else{.Page(offset-40)})}
    v.text("page","${offset/40+1} / ${(count+39)/40}",dim)
@@ -784,11 +797,11 @@ fn kind_label(name:str,dir:bool)->str {
  }
  "File"
 }
-priv fn columns(mut v:ui.View<Msg>,column:u64,descending:bool,files:bool){
+priv fn columns(mut v:ui.View<Msg>,column:u64,descending:bool){
  let style=v.style(ui.Style{})
  v.row("headers",ui.Box{gap:12.0,align:.Center,h:.Fixed(36.0),style:v.style(ui.Style{bg:.Some(color(0x192536)),pad:ui.Insets{left:8.0,right:24.0,top:4.0,bottom:4.0}})}){mut v=>
   v.text_box("check","",.Fixed(34.0),.Hug,style)
-  if files {v.text_box("icon","",.Fixed(30.0),.Hug,style)}
+  v.text_box("icon","",.Fixed(30.0),.Hug,style)
   sort_header(mut v,"Name",0,column,descending,0.0,53.0)
   sort_header(mut v,"Type",1,column,descending,85.0,43.0)
   sort_header(mut v,"Size",2,column,descending,148.0,39.0)
@@ -933,7 +946,7 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
      }else{v.text("unknown","Sizes unavailable",dim)}
     }
     }
-    columns(mut v,s.browse_column,s.browse_descending,true)
+    columns(mut v,s.browse_column,s.browse_descending)
     let room=v.height()-208.0-if s.preview.len()>3{35.0}else{0.0}
     let visible=if room>38.0{(room/38.0).to_u64()}else{1}
     let end=if s.offset+40<s.names.len(){s.offset+40}else{s.names.len()}
@@ -1027,8 +1040,8 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
      btn(mut v,"redo","Rescan",.Start(s.path.clone()),false)
      v.field("find","Filter by name",s.query,ui.FieldSpec{w:.Fill,h:.Fixed(32.0),style:body},|move q| .Filter(move q))
     }
-    columns(mut v,s.sort_column,s.descending,false)
-    v.scroll("rows${s.page}",ui.Box{h:.Fill,gap:6.0,style:card}){mut v=>
+    columns(mut v,s.sort_column,s.descending)
+    v.scroll("rows${s.page}",ui.Box{h:.Fill,gap:1.0,style:card}){mut v=>
      if s.folder>0 && !s.largest {btn(mut v,"parent","..   Parent folder",.Up,false)}
      if s.shown.is_empty() {v.text("empty","No matching entries",dim)}
      for k in s.page..s.page+40{
@@ -1038,10 +1051,10 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
       v.row("n$id",ui.Box{gap:12.0,align:.Center,h:.Fixed(39.0)}){mut v=>
        v.on_right_click(.ItemMenu(full(s,id),id,n.dir))
        let active=s.selected==id || is_checked(s,id)
-       let st=v.style(ui.Style{bg:.Some(color(if active{0x314c63}else{0x202e41})),hover_bg:.Some(color(0x324963)),color:.Some(color(if n.dir{0x63e7c8}else{0xebf3ff})),pad:ui.Insets.xy(9.0,7.0),radius:5.0,font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD)})
+       let st=v.style(ui.Style{bg:.Some(color(if active{0x214248}else{0x192536})),hover_bg:.Some(color(0x324963)),color:.Some(color(if active{0x63e7c8}else{0xebf3ff})),pad:ui.Insets.xy(9.0,7.0),radius:5.0,font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD)})
        check_box(mut v,s,id,st)
-       let label=if n.dir {"+   ${n.name}"}else{n.name.clone()}
-       v.button_box("select",label,.Fill,.Fixed(34.0),st,.Select(id))
+       v.system_symbol_styled("kind",if n.dir {"folder.fill"}else{"doc.text"},18.0,16.0,2,.Color{color:color(if n.dir {0xffce78}else{0x92b3d9})},v.style(ui.Style{}))
+       v.button_box("select",n.name,.Fill,.Fixed(34.0),st,.Select(id))
        v.text_box("type",kind_label(n.name,n.dir),.Fixed(85.0),.Hug,dim)
        bar(mut v,n.size,t.size,40.0,0x53dfbf)
        v.text_box("size",units(n.size),.Fixed(96.0),.Hug,body)
@@ -1049,16 +1062,7 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
       }
      }
     }
-    if s.selected>0{
-     let n=s.nodes[s.selected]
-     v.text_box("sel",full(s,s.selected),.Fill,.Fixed(26.0),body)
-     v.row("actions",ui.Box{gap:8.0,align:.Center}){mut v=>
-      if n.dir{btn(mut v,"open","Open folder",.Enter,true)}else{btn(mut v,"locks","Check locks",.Act(4),false)}
-      btn(mut v,"show","Show in Explorer",.Act(3),false)
-      btn(mut v,"cleanup","Delete...",.Act(5),false)
-      if n.dir{v.text("info","${n.count} files / ${n.skipped} skipped",dim)}
-     }
-    }else{v.text("tip","Select an item to inspect it. Select a folder twice to open it.",dim)}
+
    }
    selection_controls(mut v,s,body)
    if !s.note.is_empty(){v.text_box("note",s.note,.Fill,.Fixed(26.0),accent)}

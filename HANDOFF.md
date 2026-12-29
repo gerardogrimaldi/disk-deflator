@@ -53,3 +53,7 @@ The Folders table runs to the sidebar, right edge and status bar. Headers stay f
 Right-click opens the Blood actions dialog. Delete and Delete selected require a second warning. Keep the confirmation and initial action horizontally separated. Native win.c checks paths immediately before requesting Windows recycling. Never bypass the Blood warning when adding entry points. Windows may still prompt for permanent deletion. Cancel that prompt to keep recovery possible.
 
 Tested drag to end, wheel up, sorting, folder menu, warning and Cancel. No destructive operation tested. Build.ps1 passed lint, six tests and CLI/MCP smoke. Check batch warnings, long paths, and resize behavior in future QA.
+
+## Results selection bar
+
+Results now use the same folder and document icons as Browse. With one result selected, the bottom bar shows its path and Copy path targets it. Up still navigates from the current directory. Open folder or Check locks, Explorer and eligible Delete actions follow selection. Checked items use the separate batch actions. Wide windows also show counts when paging is hidden. Verified the running root selection and nested directory path, six tests, lint, CLI and MCP smoke checks. The test instance reported missed changes, so cached sizes may need a manual rescan.
