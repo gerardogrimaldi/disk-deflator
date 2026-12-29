@@ -714,7 +714,10 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
    let buf: Vec<u8> = Vec.filled(4096,0)
    let len=Win.pick(k,mut buf.items.slice_mut(0,4096))
    let path=std.text.from_utf8_slice(buf[0..len]) ?? ""
-   if len>0 {choose(mut s,path,mut cmds)}
+   if len>0 {
+    if path.starts_with("\\"){s.note="Choose a local folder."}
+    else{automatic(mut s,path,mut cmds)}
+   }
   }
   .Start(path)=>begin(mut s,path,mut cmds)
   .Tick(epoch)=>{if epoch==s.epoch && s.scanning {step(mut s,mut cmds);listen(mut s,mut cmds);if !s.scanning {mark_index(mut s,mut cmds)}}}
