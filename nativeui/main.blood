@@ -662,7 +662,7 @@ fn recycle_selection(mut s:State,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
 }
 fn sidebar_button(mut v:ui.View<Msg>,key:str,label:str,move msg:Msg,symbol:str,tint:u32,primary:bool){
  v.stack(key,ui.Box{w:.Fill,h:.Fixed(35.0)}){mut v=>
-  let st=v.style(ui.Style{bg:.Some(color(if primary{0x56e3bc}else{0x1c2a3c})),hover_bg:.Some(color(if primary{0x80f1d1}else{0x30455e})),radius:7.0,pad:ui.Insets{left:40.0,top:7.0,right:4.0,bottom:7.0},font:ui.Font.sized(14.0,ui.FACE_SEMIBOLD),color:.Some(color(if primary{0x102232}else{0xe2edfa}))})
+  let st=v.style(ui.Style{bg:.Some(color(if primary{0x56e3bc}else{0x141e2c})),hover_bg:.Some(color(if primary{0x80f1d1}else{0x30455e})),radius:7.0,pad:ui.Insets{left:40.0,top:7.0,right:4.0,bottom:7.0},font:ui.Font.sized(14.0,ui.FACE_SEMIBOLD),color:.Some(color(if primary{0x102232}else{0xcddbeb}))})
   v.button_box("action",label,.Fill,.Fill,st,move msg)
   v.row("glyph",ui.Box{align:.Center,h:.Fill,style:v.style(ui.Style{pad:ui.Insets.xy(12.0,0.0)})}){mut v=>
    v.decorative()
@@ -719,11 +719,12 @@ fn navigation_bar(mut v:ui.View<Msg>,s:State,body:ui.StyleId,dim:ui.StyleId){
  let offset=if s.browsing {s.offset}else{s.page}
  let count=if s.browsing {s.names.len()}else{s.shown.len()}
  let surface=v.style(ui.Style{bg:.Some(color(0x141e2c)),pad:ui.Insets.xy(14.0,4.0)})
- let control=v.style(ui.Style{bg:.Some(color(0x202e41)),hover_bg:.Some(color(0x354d68)),color:.Some(color(0xe8f0ff)),pad:ui.Insets.xy(8.0,4.0),radius:5.0,font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD),text_align:.Some(.Center)})
+ let control=v.style(ui.Style{bg:.Some(color(0x141e2c)),hover_bg:.Some(color(0x354d68)),color:.Some(color(0xe8f0ff)),pad:ui.Insets.xy(8.0,4.0),radius:5.0,font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD),text_align:.Some(.Center)})
  let signal=if s.scanning {0x7fa7ff}else if s.stale || (!s.nodes.is_empty() && !s.live) {0xffba76}else if s.live {0x51e1bd}else{0x8799b2}
  v.rect("status-divider",ui.Box{w:.Fill,h:.Fixed(1.0),style:v.style(ui.Style{bg:.Some(color(0x29374b))})})
  v.row("navigator",ui.Box{w:.Fill,h:.Fixed(42.0),align:.Center,gap:10.0,style:surface}){mut v=>
   if back is .Some(up) {v.button_box("up","Up",.Fixed(40.0),.Fixed(28.0),control,up)}
+  v.system_symbol_styled("pathmark","folder",18.0,15.0,2,.Color{color:color(0x89caff)},v.style(ui.Style{}))
   v.text_box("path",if path.is_empty() {"Choose a drive or folder"}else{path.clone()},.Fill,.Fixed(22.0),body)
   if !path.is_empty(){v.button_box("copy","Copy path",.Fixed(80.0),.Fixed(28.0),control,.CopyPath(path.clone()))}
   if count>40 {
@@ -798,7 +799,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     if !s.brand.is_none(){v.image("logo",ui.Size{w:30.0,h:30.0},s.brand);v.decorative()}
     v.text("name","Disk Deflator",heading)
    }
-   v.text("disks","LOCAL DRIVES",accent)
+   let section=font(mut v,0x98abc4,12.0)
+   v.text("disks","Local drives",section)
    v.scroll("volume",ui.Box{h:.Fill,gap:9.0}){mut v=>
    for i in 0..s.drives.len(){
     let d=s.drives[i]
@@ -813,16 +815,16 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     }
    }}
    if !s.shortcut.is_empty() && s.path!=s.shortcut {btn(mut v,"target","Scan supplied folder",.Start(s.shortcut.clone()),true)}
-   v.text("locations","LOCATIONS",accent)
+   v.text("locations","Locations",section)
    sidebar_button(mut v,"folder","Choose folder",.Pick(0),"folder.fill",0x102232,true)
-   sidebar_button(mut v,"users","My files",.Pick(3),"person",0x89caff,false)
-   sidebar_button(mut v,"apps","Program Files",.Pick(1),"folder",0x89caff,false)
-   sidebar_button(mut v,"x86","Program Files (x86)",.Pick(2),"folder",0x89caff,false)
-   v.text("windows","WINDOWS",accent)
-   sidebar_button(mut v,"installed","Installed apps",.Act(0),"macwindow",0x89caff,false)
+   sidebar_button(mut v,"users","My files",.Pick(3),"person",0x93afce,false)
+   sidebar_button(mut v,"apps","Program Files",.Pick(1),"folder",0x93afce,false)
+   sidebar_button(mut v,"x86","Program Files (x86)",.Pick(2),"folder",0x93afce,false)
+   v.text("windows","Windows",section)
+   sidebar_button(mut v,"installed","Installed apps",.Act(0),"macwindow",0x93afce,false)
    sidebar_button(mut v,"bin","Recycle Bin",.Act(1),"trash",0xffaf92,false)
-   sidebar_button(mut v,"settings","Storage settings",.Act(2),"gearshape",0x89caff,false)
-   sidebar_button(mut v,"reload","Refresh drives",.Refresh,"arrow.clockwise",0x89caff,false)
+   sidebar_button(mut v,"settings","Storage settings",.Act(2),"gearshape",0x93afce,false)
+   sidebar_button(mut v,"reload","Refresh drives",.Refresh,"arrow.clockwise",0x93afce,false)
   }
   v.col("main",ui.Box{h:.Fill,gap:13.0,style:v.style(ui.Style{pad:ui.Insets.xy(22.0,22.0)})}){mut v=>
    if s.browsing {
@@ -840,9 +842,9 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     v.text("hint",hint,accent)
     if s.cached {v.text("cached","Saved sizes. Changes while closed may require Rescan.",dim)}
     columns(mut v,dim,s.browse_column,s.browse_descending)
-    v.scroll("browse${s.preview}-${s.offset}",ui.Box{h:.Fill,gap:5.0,style:card}){mut v=>
+    v.scroll("browse${s.preview}-${s.offset}",ui.Box{h:.Fill,gap:1.0,style:card}){mut v=>
      if s.names.is_empty(){v.text("empty","No accessible items",dim)}
-     let st=v.style(ui.Style{bg:.Some(color(0x202e41)),hover_bg:.Some(color(0x324963)),color:.Some(color(0x63e7c8)),pad:ui.Insets.xy(12.0,8.0),radius:6.0,font:ui.Font.sized(14.0,ui.FACE_SEMIBOLD)})
+     let st=v.style(ui.Style{bg:.Some(color(0x192536)),hover_bg:.Some(color(0x293e54)),color:.Some(color(0xe0eaf6)),pad:ui.Insets.xy(12.0,8.0),radius:6.0,font:ui.Font.sized(14.0,ui.FACE_SEMIBOLD)})
      if s.preview.len()>3 {v.button_box("parent","..   Parent folder",.Fill,.Fixed(34.0),st,.Browse(parent_path(s.preview)))}
      for i in s.offset..s.offset+40{
       if i>=s.names.len(){break}
@@ -857,7 +859,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
        let item_style=if id>0 && is_checked(s,id) {
         v.style(ui.Style{bg:.Some(color(0x23504a)),hover_bg:.Some(color(0x2c6058)),color:.Some(color(0xddfff7)),pad:ui.Insets.xy(12.0,8.0),radius:6.0,font:ui.Font.sized(14.0,ui.FACE_SEMIBOLD)})
        }else{st}
-       if entry.dir {v.button_box("item",">   $name",.Fill,.Fixed(36.0),item_style,.Browse(dest))}
+       v.system_symbol_styled("kind",if entry.dir {"folder.fill"}else{"doc.text"},18.0,16.0,2,.Color{color:color(if entry.dir {0xffce78}else{0x92b3d9})},v.style(ui.Style{}))
+       if entry.dir {v.button_box("item",name,.Fill,.Fixed(36.0),item_style,.Browse(dest))}
        else if id>0 && !s.scanning {v.button_box("item",name,.Fill,.Fixed(36.0),item_style,.FileAt(id))}
        else {v.text_box("item",name,.Fill,.Fixed(36.0),body)}
        v.text_box("type",kind_label(name,entry.dir),.Fixed(85.0),.Hug,dim)
