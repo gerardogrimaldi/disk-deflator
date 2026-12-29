@@ -170,3 +170,37 @@ uint64_t dd_info(const char *s,size_t len){
  if(d.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)return UINT64_MAX-2;
  return ((uint64_t)d.nFileSizeHigh<<32)|d.nFileSizeLow;
 }
+
+uint64_t dd_modified(const char *path, size_t length) {
+    wchar_t wide[32768];
+    if (!length || length > 32760) return 0;
+    memcpy(wide, L"\\\\?\\", 4 * sizeof(wchar_t));
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, (int)length, wide+4, 32763);
+    if (n <= 0) return 0;
+    wide[n+4] = 0;
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    SYSTEMTIME utc, local;
+    if (!GetFileAttributesExW(wide, GetFileExInfoStandard, &data) ||
+        !FileTimeToSystemTime(&data.ftLastWriteTime, &utc) ||
+        !SystemTimeToTzSpecificLocalTime(NULL, &utc, &local)) return 0;
+    return (((((uint64_t)local.wYear * 100 + local.wMonth) * 100 + local.wDay) * 100
+             + local.wHour) * 100 + local.wMinute);
+}
+
+uint32_t dd_copy_path(const char *text, size_t length) {
+    if (!length || length > 32760) return 0;
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, (int)length, NULL, 0);
+    if (!n) return 0;
+    HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, (n + 1) * sizeof(wchar_t));
+    if (!data) return 0;
+    wchar_t *buffer = GlobalLock(data);
+    if (!buffer) { GlobalFree(data); return 0; }
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, (int)length, buffer, n);
+    buffer[n] = 0;
+    GlobalUnlock(data);
+    if (!OpenClipboard(GetActiveWindow())) { GlobalFree(data); return 0; }
+    BOOL copied = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, data);
+    CloseClipboard();
+    if (!copied) GlobalFree(data);
+    return copied;
+}

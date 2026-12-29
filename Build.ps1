@@ -9,6 +9,7 @@ try {
  }
  & blood.exe build --release -o DiskDeflator.exe
  if($LASTEXITCODE){throw 'Build failed'}
+ & ..\InstallIcon.ps1 -Executable .\DiskDeflator.exe
  if(Test-Path ..\testdata\link){
   $out=& .\DiskDeflator.exe --report "$PSScriptRoot\testdata"
   if($out -ne '7 bytes, 1 files, 1 skipped'){throw "Unexpected scan result $out"}

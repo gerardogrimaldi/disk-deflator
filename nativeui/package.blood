@@ -2,7 +2,7 @@ Package {
  name: "nativeui"
  version: "0.1.0"
  entry: "nativeui.main"
- ffi: Ffi { symbols: ["dd_*"], windows: Link { c_sources: ["win.c"], libs: ["shell32","rstrtmgr","ole32","user32"] } }
+ ffi: Ffi { symbols: ["dd_*"], windows: Link { c_sources: ["win.c","cache.c"], libs: ["shell32","rstrtmgr","ole32","user32"] } }
  deps: [
  Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
  Dep { name: "ui.app", source: .Blood, allow_ffi: true }
