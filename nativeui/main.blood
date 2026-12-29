@@ -965,6 +965,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
      }else{
       v.text("title",if s.dialog==3{"Delete ${s.checked.len()} selected items?"}else if s.target_dir{"Delete folder?"}else{"Delete file?"},title)
       if s.dialog==2 {v.text_box("path",s.target,.Fill,.Hug,dim)}
+      else if s.checked.len()==1 {v.text_box("path",full(s,s.checked[0]),.Fill,.Hug,dim)}
       v.text("how","Windows may ask for permission to recycle these items.",dim)
       if s.dialog==3 || s.target_dir {v.text("contents","This includes everything inside selected folders.",warn)}
       v.text("warning","Cancel if Windows offers permanent deletion.",warn)

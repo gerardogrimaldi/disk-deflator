@@ -47,10 +47,12 @@ static BOOL within(const wchar_t *p,const wchar_t *dir){
 }
 static BOOL safe(const wchar_t *p, uint64_t size,BOOL folder){
  wchar_t full[MAX_PATH],root[]={p[0],':','\\',0},self[MAX_PATH]={0},home[MAX_PATH]={0};
- if(!iswalpha(p[0])||p[1]!=':'||p[2]!='\\'||!wcschr(p+3,'\\')||wcspbrk(p+3,L":/*?\"<>|")||GetDriveTypeW(root)!=DRIVE_FIXED)return FALSE;
+ if(!iswalpha(p[0])||p[1]!=':'||p[2]!='\\'||!p[3]||wcspbrk(p+3,L":/*?\"<>|")||GetDriveTypeW(root)!=DRIVE_FIXED)return FALSE;
  DWORD len=GetFullPathNameW(p,MAX_PATH,full,NULL);
  if(!len||len>=MAX_PATH||wcscmp(p,full))return FALSE;
- const wchar_t *deny[]={L"Windows",L"Program Files",L"Program Files (x86)",L"ProgramData",L"WindowsApps",L"Recovery",L"$Recycle.Bin",L"System Volume Information",L"Boot",L"PerfLogs",L"Config.Msi",NULL};
+ // Keep loose root files and OS-managed trees protected. Ordinary root folders are eligible.
+ if(!wcschr(p+3,'\\') && !folder)return FALSE;
+ const wchar_t *deny[]={L"Documents and Settings",L"EFI",L"System32",L"Windows.old",L"WinREAgent",L"$WinREAgent",L"$Windows.~BT",L"$Windows.~WS",L"MSOCache",L"Windows",L"Program Files",L"Program Files (x86)",L"ProgramData",L"WindowsApps",L"Recovery",L"$Recycle.Bin",L"System Volume Information",L"Boot",L"PerfLogs",L"Config.Msi",NULL};
  for(int i=0;deny[i];i++)if(within(p+3,deny[i]))return FALSE;
  DWORD hn=GetEnvironmentVariableW(L"USERPROFILE",home,MAX_PATH),sn=GetModuleFileNameW(NULL,self,MAX_PATH);
  if(!hn||hn>=MAX_PATH||!sn||sn>=MAX_PATH)return FALSE;
