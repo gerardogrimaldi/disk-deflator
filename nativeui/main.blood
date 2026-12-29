@@ -34,14 +34,14 @@ pub struct State {
  shortcut:str="", live:bool=false, stale:bool=false, last:str="", changes:Vec<str> = [], freeids:Vec<u64> = [], head:u64=0,
  drives: Vec<Drive>, nodes: Vec<Node>, todo: Vec<u64>, shown: Vec<Hit>,
  entries: Vec<std.sys.DirEntry>, cursor: u64 = 0, active: u64 = 0,
- path: str = "", note: str = "", toast:str="", toast_id:u64=0, query: str = "",
+ path: str = "", note: str = "", toast:str="", toast_id:u64=0, issue:u32=0, blocked_path:str="", blocked_id:u64=0, query: str = "",
  folder: u64 = 0, selected: u64 = 0, page: u64 = 0,
  scanning: bool = false, largest: bool = false, sort_column:u64=2, descending:bool=true, browse_column:u64=0, browse_descending:bool=false,
  epoch: u64 = 0, bytes: u64 = 0, files: u64 = 0
 }
 
 pub enum Msg {
- DismissToast(u64), Check(u64), TogglePage, ClearChecked, CopyChecked, RecycleChecked, Choice(u64), ItemMenu(str,u64,bool), CopyPath(str), FileAt(u64), Checkpoint(u64), Slide(u64,f32),More(u64),Auto, Inspect, Browse(str), Back, Folders, DriveAt(u64), Pick(u32), Start(str), Tick(u64), Poll(u64), Stop, Up, Largest, Sort(u64), Page(u64),
+ DismissToast(u64), Remedy(u32), Check(u64), TogglePage, ClearChecked, CopyChecked, RecycleChecked, Choice(u64), ItemMenu(str,u64,bool), CopyPath(str), FileAt(u64), Checkpoint(u64), Slide(u64,f32),More(u64),Auto, Inspect, Browse(str), Back, Folders, DriveAt(u64), Pick(u32), Start(str), Tick(u64), Poll(u64), Stop, Up, Largest, Sort(u64), Page(u64),
  Select(u64), Enter, Filter(str), Act(u32), Refresh
 }
 fn disks() -> Vec<Drive> needs { Win } {
@@ -558,6 +558,25 @@ fn has_checked_parent(s:State,id:u64)->bool {
  }
  false
 }
+fn blocked(mut s:State,id:u64)->bool needs {Win}{
+ let n=s.nodes[id]
+ let path=full(s,id)
+ let code:u32=if n.skipped>0 {16}else{Win.action(6,path,n.size,if n.dir{1}else{0})}
+ if code==0 {return false}
+ s.issue=code
+ s.blocked_id=id
+ s.blocked_path=path.clone()
+ s.note=match code {
+  10=>"$path is a protected Windows setup folder. Check Temporary files in Storage."
+  11=>"$path is an app location. Uninstall the app in Windows Settings."
+  12=>"$path is missing or inaccessible. Check its location in Explorer."
+  13=>"$path is a link or mount point. Inspect it in Explorer."
+  14=>"$path changed since the scan. Rescan before deleting."
+  16=>"$path was only partly scanned. Review its contents before rescanning."
+  _=>"$path is protected or outside supported cleanup locations."
+ }
+ true
+}
 fn item_action(mut s:State,op:u32,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
    if op<3 || s.selected>0 {
     let path=if op<3 {""}else{full(s,s.selected)}
@@ -591,11 +610,12 @@ fn choose(mut s:State,path:str,mut cmds:ui.Cmds<Msg>) needs {Win}{
 fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, Win } {
  handle(mut s,move msg,mut cmds)
  if !s.note.is_empty(){
+  if !s.note.starts_with(s.blocked_path) || s.blocked_path.is_empty(){s.issue=0}
   s.toast=s.note.clone()
   s.note=""
   s.toast_id+=1
   let delay:i64=if success_notice(s.toast){3200}else{8500}
-  cmds.after(std.time.millis(delay),Msg.DismissToast(s.toast_id))
+  if s.issue==0 {cmds.after(std.time.millis(delay),Msg.DismissToast(s.toast_id))}
  }
 }
 fn success_notice(message:str)->bool {
@@ -614,6 +634,19 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
  }
  match move msg {
   .DismissToast(id)=>{if id==s.toast_id {s.toast=""}}
+  .Remedy(op)=>{
+   if s.issue!=0 {
+    s.toast=""
+    if op==7 {
+     let id=s.blocked_id
+     if id>0 && id<s.nodes.len() && full(s,id)==s.blocked_path {uncheck(mut s,id)}
+    }else if op==8 {
+     let root=s.path.clone()
+     if !s.scanning && !root.is_empty(){begin(mut s,root,mut cmds)}
+    }else if op<=3 {let _result=Win.action(op,s.blocked_path,0,0)}
+    s.issue=0
+   }
+  }
   .TogglePage=>{
    toggle_page(mut s)
   }
@@ -628,7 +661,8 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
    for id in s.checked {if paths.is_empty(){paths=full(s,id)}else{paths="$paths\r\n${full(s,id)}"}}
    if !paths.is_empty() && Win.copy_path(paths)==1 {s.note="Selected paths copied"}else{s.note="Clipboard unavailable"}
   }
-  .RecycleChecked=>{if !s.scanning && !s.checked.is_empty(){s.confirmation=batch_snapshot(s);s.dialog=3}}
+  .RecycleChecked=>{if !s.scanning && !s.checked.is_empty(){for i in 0..s.checked.len() {let id=s.checked[i];if !has_checked_parent(s,id) && blocked(mut s,id){return}}
+   s.confirmation=batch_snapshot(s);s.dialog=3}}
   .ItemMenu(path,id,dir)=>{
    s.target=path;s.target_dir=dir;s.target_id=id;s.dialog=1
    s.target_size=if id>0 && id<s.nodes.len(){s.nodes[id].size}else{0}
@@ -652,7 +686,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
     2=>{let _result=Win.action(3,path,0,0)}
     3=>{if Win.copy_path(path)==1 {s.note="Path copied"}else{s.note="Clipboard unavailable"}}
     4=>{let _result=Win.action(4,path,0,0)}
-    5=>{if cleanup {s.dialog=2}else{s.note="Delete unavailable. Check the scan and refresh."}}
+    5=>{if cleanup {if !blocked(mut s,id){s.dialog=2}}else{s.note="Delete unavailable. Check the scan and refresh."}}
     _=>{}
    }}
   }
@@ -713,6 +747,7 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
    if op==5 {
     let id=s.selected
     if id>0 && id<s.nodes.len() && !s.scanning {
+     if blocked(mut s,id){return}
      s.target=full(s,id);s.target_id=id;s.target_dir=s.nodes[id].dir;s.target_size=s.nodes[id].size;s.dialog=2
     }
    }else{item_action(mut s,op,mut cmds)}
@@ -966,7 +1001,18 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     })}){mut v=>
      v.system_symbol_styled("status",if ok{"checkmark.circle"}else{"info.circle"},21.0,18.0,2,.Color{color:color(tint)},v.style(ui.Style{}))
      let label=font(mut v,0xf0f7fa,14.0)
-     if ok {v.text("message",s.toast,label)}else{v.text_box("message",s.toast,.Fixed(325.0),.Hug,label)}
+     if s.issue!=0 {
+      v.col("recovery",ui.Box{w:.Fixed(350.0),gap:10.0}){mut v=>
+       v.text_box("message",s.toast,.Fill,.Hug,label)
+       v.row("actions",ui.Box{gap:6.0}){mut v=>
+        if s.issue==10 {btn(mut v,"storage","Storage",.Remedy(2),true)}
+        if s.issue==11 {btn(mut v,"apps","Installed apps",.Remedy(0),true)}
+        if s.issue==14 || s.issue==16 {btn(mut v,"scan","Rescan",.Remedy(8),true)}
+        btn(mut v,"explorer","Explorer",.Remedy(3),false)
+        if is_checked(s,s.blocked_id){btn(mut v,"skip","Uncheck",.Remedy(7),false)}
+       }
+      }
+     }else if ok {v.text("message",s.toast,label)}else{v.text_box("message",s.toast,.Fixed(325.0),.Hug,label)}
      v.stack("close",ui.Box{w:.Fixed(26.0),h:.Fixed(26.0)}){mut v=>
       v.button_box("dismiss","",.Fill,.Fill,v.style(ui.Style{bg:.Some(ui.Color.clear()),hover_bg:.Some(color(0x405462)),radius:6.0}),.DismissToast(s.toast_id))
       v.row("mark",ui.Box{w:.Fill,h:.Fill,align:.Center,justify:.Center}){mut v=>

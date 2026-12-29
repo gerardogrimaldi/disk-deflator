@@ -128,6 +128,20 @@ uint32_t dd_action(uint32_t op,const char *s,size_t len,uint64_t size,uint32_t f
  }
  wchar_t p[MAX_PATH+1]={0};
  if(!convert(s,len,p))return 2;
+ if(op==6){
+  if(safe(p,size,folder))return 0;
+  if(wcslen(p)>3 && p[1]==L':'){
+   const wchar_t *rel=p+3;
+   if(within(rel,L"$Windows.~WS")||within(rel,L"$Windows.~BT")||within(rel,L"Windows.old"))return 10;
+   if(within(rel,L"Program Files")||within(rel,L"Program Files (x86)")||within(rel,L"WindowsApps"))return 11;
+  }
+  WIN32_FILE_ATTRIBUTE_DATA info;
+  if(!GetFileAttributesExW(p,GetFileExInfoStandard,&info))return 12;
+  if(info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)return 13;
+  if(!!(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)!=!!folder ||
+     (!folder && (((uint64_t)info.nFileSizeHigh<<32)|info.nFileSizeLow)!=size))return 14;
+  return 15;
+ }
  if(op==3){
   PIDLIST_ABSOLUTE id=ILCreateFromPathW(p);
   if(id){SHOpenFolderAndSelectItems(id,0,NULL,0);ILFree(id);}return 0;
