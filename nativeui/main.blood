@@ -356,6 +356,7 @@ fn listen(mut s:State,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
  }
 }
 fn browse(mut s:State,path:str) needs {std.sys.Fs}{
+ if !s.browsing || path!=s.preview {s.selected=0}
  s.first=0;s.offset=0;s.preview=path.clone();s.names.clear();s.browsing=true;s.note=""
  let items=std.sys.Fs.list(path) catch {std.sys.IoError { .. }=>{s.note="Cannot read folder";[]}}
  for item in items {
@@ -605,8 +606,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, W
   .CopyPath(path)=>{if Win.copy_path(path)==1 {s.note="Path copied"}else{s.note="Clipboard unavailable"}}
   .FileAt(id)=>{
    if !s.scanning && id>0 && id<s.nodes.len() {
-    s.browsing=false;s.folder=s.nodes[id].parent;s.largest=false;s.folders=false;s.query=""
-    refresh(mut s);s.selected=id
+    s.selected=if s.selected==id{0}else{id}
    }
   }
   .Checkpoint(epoch)=>{
@@ -616,11 +616,11 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, W
    }
   }
   .Slide(n,g)=>{s.first=n;s.grab=g}
-  .More(n)=>{if n<s.names.len(){s.offset=n;s.first=0}}
+  .More(n)=>{if n<s.names.len(){s.offset=n;s.first=0;s.selected=0}}
   .Auto=>{if s.nodes.is_empty(){let path=s.preview.clone();automatic(mut s,path,mut cmds)}}
   .Inspect=>{let path=s.preview.clone();choose(mut s,path,mut cmds)}
   .Browse(path)=>automatic(mut s,path,mut cmds)
-  .Back=>{s.browsing=false;s.note=""}
+  .Back=>{s.selected=0;s.browsing=false;s.note=""}
   .Folders=>{s.folders=!s.folders;s.largest=false;s.query="";refresh(mut s)}
   .DriveAt(i)=>{if i<s.drives.len() {let path=s.drives[i].path.clone(); choose(mut s,path,mut cmds)}}
   .Pick(k)=>{
@@ -643,7 +643,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, W
   .Sort(column)=>{
    if s.browsing {
     s.browse_descending=if s.browse_column==column {!s.browse_descending}else{column>=2}
-    s.browse_column=column;s.first=0;s.offset=0;sort_preview(mut s)
+    s.browse_column=column;s.selected=0;s.first=0;s.offset=0;sort_preview(mut s)
    }else{
     s.descending=if s.sort_column==column {!s.descending}else{column>=2}
     s.sort_column=column;refresh(mut s)
@@ -775,7 +775,7 @@ priv fn checkbox_control(mut v:ui.View<Msg>,checked:bool,partial:bool,move actio
 
 
 fn navigation_bar(mut v:ui.View<Msg>,s:State,body:ui.StyleId,dim:ui.StyleId){
- let selected= !s.browsing && !s.scanning && s.selected>0 && s.selected<s.nodes.len() && s.checked.is_empty()
+ let selected= !s.scanning && s.selected>0 && s.selected<s.nodes.len() && s.checked.is_empty()
  let path=if selected {full(s,s.selected)}else if s.browsing {s.preview.clone()}else if s.scanning || s.nodes.is_empty() || s.largest {s.path.clone()}else{full(s,s.folder)}
  let status=if s.scanning {"Reading disk  /  ${s.files} files  /  ${units(s.bytes)}"}
  else if s.stale {"Changes missed. Rescan to refresh."}
@@ -1014,7 +1014,7 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
       v.row("row$i",ui.Box{gap:12.0,align:.Center,h:.Fixed(37.0)}){mut v=>
        v.on_right_click(.ItemMenu(dest.clone(),id,entry.dir))
        check_box(mut v,s,id,st)
-       let item_style=if id>0 && is_checked(s,id) {
+       let item_style=if id>0 && (id==s.selected || is_checked(s,id)) {
         v.style(ui.Style{bg:.Some(color(0x23504a)),hover_bg:.Some(color(0x2c6058)),color:.Some(color(0xddfff7)),pad:ui.Insets.xy(12.0,8.0),radius:6.0,font:ui.Font.sized(14.0,ui.FACE_SEMIBOLD)})
        }else{st}
        v.system_symbol_styled("kind",if entry.dir {"folder.fill"}else{"doc.text"},18.0,16.0,2,.Color{color:color(if entry.dir {0xffce78}else{0x92b3d9})},v.style(ui.Style{}))
