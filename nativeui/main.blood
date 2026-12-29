@@ -32,7 +32,7 @@ pub struct State {
  cached:bool=false, cache_dirty:bool=false, checkpoint:bool=false,
  dirs_changed:bool=false, queue:u64=0,dialog:u64=0,target:str="",target_id:u64=0,target_dir:bool=false,target_size:u64=0,first:u64=0,grab:f32=0.0,offset:u64=0,browsing:bool=false, preview:str="", listing:Vec<PreviewEntry> = [], names:Vec<PreviewEntry> = [], folders:bool=false,
  shortcut:str="", live:bool=false, stale:bool=false, last:str="", changes:Vec<str> = [], freeids:Vec<u64> = [], head:u64=0,
- volume:u64=0,drives: Vec<Drive>, nodes: Vec<Node>, todo: Vec<u64>, shown: Vec<Hit>,
+ locations_open:Option<bool> = .None, windows_open:Option<bool> = .None, volume:u64=0,drives: Vec<Drive>, nodes: Vec<Node>, todo: Vec<u64>, shown: Vec<Hit>,
  entries: Vec<std.sys.DirEntry>, cursor: u64 = 0, active: u64 = 0,
  path: str = "", note: str = "", toast:str="", toast_id:u64=0, issue:u32=0, blocked_path:str="", blocked_id:u64=0, query: str = "",
  folder: u64 = 0, selected: u64 = 0, page: u64 = 0,
@@ -41,7 +41,7 @@ pub struct State {
 }
 
 pub enum Msg {
- DismissToast(u64), Remedy(u32), Check(u64), TogglePage, ClearChecked, CopyChecked, RecycleChecked, Choice(u64), ItemMenu(str,u64,bool), CopyPath(str), FileAt(u64), Checkpoint(u64), Slide(u64,f32),More(u64),Auto, Browse(str), RefreshDrives, Folders, DriveAt(str,u64), DriveWatch, Pick(u32), Start(str), Tick(u64), Poll(u64), Stop, Up, Largest, Sort(u64), Page(u64),
+ DismissToast(u64), Remedy(u32), Check(u64), TogglePage, ClearChecked, CopyChecked, RecycleChecked, Choice(u64), ItemMenu(str,u64,bool), CopyPath(str), FileAt(u64), Checkpoint(u64), Slide(u64,f32),More(u64),Auto, Browse(str), RefreshDrives, Folders, DriveAt(str,u64), DriveWatch, LocationsOpen(bool), WindowsOpen(bool), Pick(u32), Start(str), Tick(u64), Poll(u64), Stop, Up, Largest, Sort(u64), Page(u64),
  Select(u64), Enter, Filter(str), Act(u32), Refresh
 }
 fn disks() -> Vec<Drive> needs { Win } {
@@ -86,6 +86,10 @@ fn detect_drives(mut s:State) needs {Win}{
  for d in next {
   let new_drive=for old in s.drives {if old.path==d.path && old.token==d.token {break false}}else{true}
   if new_drive && !lost && s.issue==0 {s.note="Drive ${d.path} connected"}
+ }
+ if next.len()>s.drives.len(){
+  if s.locations_open ?? false {s.locations_open=.None}
+  if s.windows_open ?? false {s.windows_open=.None}
  }
  s.drives=move next
  if lost {let _closed=Win.watch("");reset_volume(mut s)}
@@ -795,6 +799,8 @@ fn handle(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.F
   }
   .Slide(n,g)=>{s.first=n;s.grab=g}
   .More(n)=>{if n<s.names.len(){s.offset=n;s.first=0;s.selected=0}}
+  .LocationsOpen(show)=>{s.locations_open=.Some(show)}
+  .WindowsOpen(show)=>{s.windows_open=.Some(show)}
   .DriveWatch=>{detect_drives(mut s);cmds.after(std.time.millis(2000),Msg.DriveWatch)}
   .Auto=>{cmds.after(std.time.millis(2000),Msg.DriveWatch);if s.nodes.is_empty(){let path=s.preview.clone();automatic(mut s,path,mut cmds)}}
   .Browse(path)=>automatic(mut s,path,mut cmds)
@@ -895,6 +901,27 @@ fn recycle_selection(mut s:State,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
  else if result>=3 {
   s.stale=true
   s.note=if result==4 {"Access denied. Check remaining items in Explorer."}else if result==5 {"File in use. Check locks before retrying."}else{"Canceled or blocked. Check remaining items before retrying."}
+ }
+}
+fn auto_folds(drives:u64,height:f32)->u64 {
+ let extra=if height>800.0 {((height-800.0)/86.0).to_u64()}else{0}
+ if drives>5+extra {2}else if drives>3+extra {1}else{0}
+}
+test "sidebar yields space to newly attached drives" {
+ assert auto_folds(3,740.0)==0
+ assert auto_folds(4,740.0)==1
+ assert auto_folds(6,740.0)==2
+ assert auto_folds(6,1100.0)==0
+}
+fn accordion(mut v:ui.View<Msg>,key:str,label:str,expanded:bool,move msg:Msg){
+ v.stack(key,ui.Box{w:.Fill,h:.Fixed(24.0)}){mut v=>
+  let st=v.style(ui.Style{bg:.Some(color(0x141e2c)),hover_bg:.Some(color(0x25364b)),radius:5.0,pad:ui.Insets.xy(3.0,3.0),font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD),color:.Some(color(0xaec2da))})
+  v.button_box("toggle",label,.Fill,.Fill,st,move msg)
+  v.describe_switch(expanded)
+  v.row("direction",ui.Box{w:.Fill,h:.Fill,align:.Center,justify:.End,style:v.style(ui.Style{pad:ui.Insets.xy(8.0,0.0)})}){mut v=>
+   v.decorative()
+   v.system_symbol_styled("glyph",if expanded {"chevron.down"}else{"chevron.right"},14.0,11.0,2,.Color{color:color(0x9eb5ce)},v.style(ui.Style{}))
+  }
  }
 }
 fn sidebar_button(mut v:ui.View<Msg>,key:str,label:str,move msg:Msg,symbol:str,tint:u32,primary:bool){
@@ -1198,16 +1225,23 @@ fn workspace(s: State, mut v: ui.View<Msg>) {
     }
    }
    if !s.shortcut.is_empty() && s.path!=s.shortcut {btn(mut v,"target","Scan supplied folder",.Start(s.shortcut.clone()),true)}
-   v.text("locations","Locations",section)
+   let folds=auto_folds(s.drives.len(),v.height())
+   let locations=s.locations_open ?? (folds<2)
+   let windows=s.windows_open ?? (folds<1)
+   accordion(mut v,"locations","Locations",locations,.LocationsOpen(!locations))
+   if locations {
    sidebar_button(mut v,"folder","Choose folder",.Pick(0),"folder.fill",0x102232,true)
    sidebar_button(mut v,"users","My files",.Pick(3),"person",0x93afce,false)
    sidebar_button(mut v,"apps","Program Files",.Pick(1),"folder",0x93afce,false)
    sidebar_button(mut v,"x86","Program Files (x86)",.Pick(2),"folder",0x93afce,false)
-   v.text("windows","Windows",section)
+   }
+   accordion(mut v,"windows","Windows",windows,.WindowsOpen(!windows))
+   if windows {
    sidebar_button(mut v,"installed","Installed apps",.Act(0),"macwindow",0x93afce,false)
    sidebar_button(mut v,"bin","Recycle Bin",.Act(1),"trash",0xffaf92,false)
    sidebar_button(mut v,"settings","Storage settings",.Act(2),"gearshape",0x93afce,false)
    sidebar_button(mut v,"reload","Refresh drives",.RefreshDrives,"arrow.clockwise",0x93afce,false)
+   }
    }
   }
   v.col("main",ui.Box{h:.Fill,gap:if s.browsing{0.0}else{13.0},style:v.style(ui.Style{pad:ui.Insets.xy(if s.browsing{0.0}else{22.0},if s.browsing{0.0}else{22.0})})}){mut v=>
