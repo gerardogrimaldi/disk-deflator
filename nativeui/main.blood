@@ -1,6 +1,7 @@
 namespace nativeui
 
 extern service Win {
+ fn brand_image(mut out:[u8])->u64 = "dd_brand_image";
  fn recycle_batch(paths:[u8],fields:[u64])->u32 = "dd_recycle_batch";
  fn item_menu(flags:u32)->u32 = "dd_item_menu";
  fn copy_path(path:[u8])->u32 = "dd_copy_path";
@@ -27,6 +28,7 @@ pub struct Node {
 }
 pub struct Hit { id:u64,size:u64,modified:u64=0,name:str="",kind:str="" }
 pub struct State {
+ brand:ui.ImageId=ui.ImageId.none(),
  checked:Vec<u64> = [],
  cached:bool=false, cache_dirty:bool=false, checkpoint:bool=false,
  dirs_changed:bool=false, queue:u64=0,offset:u64=0,browsing:bool=false, preview:str="", names:Vec<PreviewEntry> = [], folders:bool=false,
@@ -693,38 +695,36 @@ fn check_box(mut v:ui.View<Msg>,s:State,id:u64,style:ui.StyleId){
  }
 }
 
-fn navigation_bar(mut v:ui.View<Msg>,s:State,body:ui.StyleId,dim:ui.StyleId,accent:ui.StyleId){
+
+fn navigation_bar(mut v:ui.View<Msg>,s:State,body:ui.StyleId,dim:ui.StyleId){
  let path=if s.browsing {s.preview.clone()}else if s.scanning || s.nodes.is_empty() || s.largest {s.path.clone()}else{full(s,s.folder)}
- let status=if s.scanning {
-  "Reading disk   /   ${s.files} files   /   ${units(s.bytes)} counted"
- }else if s.stale {"Changes missed   /   Rescan to refresh"}
- else if s.nodes.is_empty() {"Ready   /   Choose a drive or folder"}
+ let status=if s.scanning {"Reading disk  /  ${s.files} files  /  ${units(s.bytes)}"}
+ else if s.stale {"Changes missed. Rescan to refresh."}
+ else if s.nodes.is_empty() {"Ready"}
  else if !s.live {"Live updates unavailable"}
- else if s.last.is_empty() {"Watching for changes"}
- else {"Watching   /   Last change: ${s.last}"}
+ else {"Watching for changes"}
  let back:Option<Msg> = if s.browsing {
   if s.preview.len()>3 {.Some(.Browse(parent_path(s.preview)))}else{.None}
  }else if !s.scanning && !s.nodes.is_empty() && (s.largest || s.folder>0) {.Some(.Up)}else{.None}
  let offset=if s.browsing {s.offset}else{s.page}
  let count=if s.browsing {s.names.len()}else{s.shown.len()}
- let panel=v.style(ui.Style{bg:.Some(color(0x192536)),border:.Some(color(0x32455d)),border_w:1.0,radius:8.0,pad:ui.Insets.xy(12.0,8.0)})
- v.col("navigator",ui.Box{w:.Fill,gap:6.0,style:panel}){mut v=>
-  if !path.is_empty(){
-   v.row("address",ui.Box{gap:8.0,align:.Center}){mut v=>
-    if back is .Some(up) {btn(mut v,"up","Up",up,false)}
-    v.text_box("path",path,.Fill,.Fixed(32.0),body)
-    btn(mut v,"copy","Copy path",.CopyPath(path.clone()),false)
-   }
+ let surface=v.style(ui.Style{bg:.Some(color(0x141e2c)),pad:ui.Insets.xy(14.0,4.0)})
+ let control=v.style(ui.Style{bg:.Some(color(0x202e41)),hover_bg:.Some(color(0x354d68)),color:.Some(color(0xe8f0ff)),pad:ui.Insets.xy(8.0,4.0),radius:5.0,font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD),text_align:.Some(.Center)})
+ let signal=if s.scanning {0x7fa7ff}else if s.stale || (!s.nodes.is_empty() && !s.live) {0xffba76}else if s.live {0x51e1bd}else{0x8799b2}
+ v.rect("status-divider",ui.Box{w:.Fill,h:.Fixed(1.0),style:v.style(ui.Style{bg:.Some(color(0x29374b))})})
+ v.row("navigator",ui.Box{w:.Fill,h:.Fixed(42.0),align:.Center,gap:10.0,style:surface}){mut v=>
+  if back is .Some(up) {v.button_box("up","Up",.Fixed(40.0),.Fixed(28.0),control,up)}
+  v.text_box("path",if path.is_empty() {"Choose a drive or folder"}else{path.clone()},.Fill,.Fixed(22.0),body)
+  if !path.is_empty(){v.button_box("copy","Copy path",.Fixed(80.0),.Fixed(28.0),control,.CopyPath(path.clone()))}
+  if count>40 {
+   if offset>=40 {v.button_box("prev","<",.Fixed(28.0),.Fixed(28.0),control,if s.browsing {.More(offset-40)}else{.Page(offset-40)})}
+   v.text("page","${offset/40+1} / ${(count+39)/40}",dim)
+   if offset+40<count {v.button_box("next",">",.Fixed(28.0),.Fixed(28.0),control,if s.browsing {.More(offset+40)}else{.Page(offset+40)})}
   }
-  v.row("status",ui.Box{gap:8.0,align:.Center}){mut v=>
-   v.text_box("activity",status,.Fill,.Fixed(28.0),if s.scanning || s.stale {accent}else{dim})
-   if s.scanning {btn(mut v,"stop","Stop scan",.Stop,false)}
-   if count>40 {
-    if offset>=40 {btn(mut v,"prev","Previous",if s.browsing {.More(offset-40)}else{.Page(offset-40)},false)}
-    v.text("page","Page ${offset/40+1} / ${(count+39)/40}",dim)
-    if offset+40<count {btn(mut v,"next","Next",if s.browsing {.More(offset+40)}else{.Page(offset+40)},false)}
-   }
-  }
+  v.rect("separator",ui.Box{w:.Fixed(1.0),h:.Fixed(18.0),style:v.style(ui.Style{bg:.Some(color(0x39485d))})})
+  v.rect("activity-indicator",ui.Box{w:.Fixed(7.0),h:.Fixed(7.0),style:v.style(ui.Style{bg:.Some(color(signal)),radius:4.0})})
+  v.text("activity",status,dim)
+  if s.scanning {v.button_box("stop","Stop scan",.Fixed(78.0),.Fixed(28.0),control,.Stop)}
  }
 }
 fn date_label(stamp:u64)->str {
@@ -781,9 +781,13 @@ fn draw(s: State, mut v: ui.View<Msg>) {
  let accent=font(mut v,0x55e6c1,13.0)
  let heading=font(mut v,0xf4f7ff,22.0)
  let card=v.style(ui.Style{bg:.Some(color(0x192536)),radius:12.0,pad:ui.Insets.xy(16.0,14.0)})
+ v.col("root",ui.Box{w:.Fill,h:.Fill}){mut v=>
  v.row("app",ui.Box{h:.Fill,style:v.style(ui.Style{bg:.Some(color(0x0e1520))})}){mut v=>
   v.col("side",ui.Box{w:.Fixed(242.0),h:.Fill,gap:14.0,style:v.style(ui.Style{bg:.Some(color(0x141e2c)),pad:ui.Insets.xy(18.0,22.0)})}){mut v=>
-   v.text("name","Disk Deflator",heading)
+   v.row("brand",ui.Box{gap:8.0,align:.Center}){mut v=>
+    if !s.brand.is_none(){v.image("logo",ui.Size{w:30.0,h:30.0},s.brand);v.decorative()}
+    v.text("name","Disk Deflator",heading)
+   }
    v.text("disks","LOCAL DRIVES",accent)
    v.scroll("volume",ui.Box{h:.Fill,gap:9.0}){mut v=>
    for i in 0..s.drives.len(){
@@ -919,8 +923,9 @@ fn draw(s: State, mut v: ui.View<Msg>) {
    }
    selection_controls(mut v,s,body)
    if !s.note.is_empty(){v.text_box("note",s.note,.Fill,.Fixed(26.0),accent)}
-   navigation_bar(mut v,s,body,dim,accent)
   }
+ }
+ navigation_bar(mut v,s,body,dim)
  }
 }
 fn invalid_cli_folder()->u8 needs {std.sys.Stdio}{
@@ -958,12 +963,12 @@ pub fn main() -> u8 {
   return 0
  }
  if args.len()>0 && args[0].starts_with("--") {
-  std.sys.Stdio.write_out("Disk Deflator 1.0.5 | --drives | --report PATH | --list PATH | --largest PATH\n") catch {std.sys.IoError { .. }=>{return 3}}
+  std.sys.Stdio.write_out("Disk Deflator 1.0.6 | --drives | --report PATH | --list PATH | --largest PATH\n") catch {std.sys.IoError { .. }=>{return 3}}
   return if args[0]=="--help" {0}else{2}
  }
  if args.len()==1 && args[0].len()>=3 {s.shortcut=args[0].clone()}
  if !s.shortcut.is_empty() && s.shortcut.byte(1)==58 {s.preview=s.shortcut.clone()}else if !s.drives.is_empty(){s.preview=s.drives[0].path.clone()}
- desktop("Disk Deflator",1120.0,740.0,Msg.Auto,move s,draw,|mut state,move msg,mut cmds| on(mut state,move msg,mut cmds),|state| {let _saved=save_index(state)})
+ desktop("Disk Deflator",1120.0,740.0,Msg.Auto,move s,install_brand,draw,|mut state,move msg,mut cmds| on(mut state,move msg,mut cmds),|state| {let _saved=save_index(state)})
  }}}}
 }
 test "nested files and search" {
@@ -987,6 +992,7 @@ fn desktop<S, Msg: std.Clone + std.Storable>(
     h: f32,
     startup:Msg,
     move state: S,
+    setup: |mut S,mut ui.Window| -> (),
     draw: |S, mut ui.View<Msg>| -> (),
     on: |mut S, move Msg, mut ui.Cmds<Msg>| -> (),
     finish: |S| -> (),
@@ -1007,6 +1013,7 @@ fn desktop<S, Msg: std.Clone + std.Storable>(
         r.reconcile_windows()
         if !opened {
             if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
+            let _ready=r.with_window(ui.app.MAIN,|mut window| setup(mut s,mut window))
             opened = true
         }
         let pump = r.begin_pre_shell()
@@ -1105,4 +1112,9 @@ test "sorting changes direction and breaks size ties by name" {
  s.descending=true
  refresh(mut s)
  assert s.shown[0].id==1 && s.shown[2].id==2
+}
+fn install_brand(mut s:State,mut window:ui.Window) needs {Win,ui.WindowHost}{
+ let bytes:Vec<u8> = Vec.filled(9216,0)
+ let length=Win.brand_image(mut bytes.items.slice_mut(0,9216))
+ if length==9216 {s.brand=window.upload_image(bytes[0..9216],48,48)}
 }

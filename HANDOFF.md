@@ -1,6 +1,16 @@
 # Disk Deflator handoff
 
-Primary source is nativeui/main.blood. Keep the GUI and scanner in Blood. Windows API glue lives in nativeui/win.c. The GUI uses Blood's unified toolbar so the OS caption buttons share the top of the app. Preserve keyboard navigation and test at 150% scaling.
+Disk Deflator 1.0.6 is a portable Windows x64 disk analyzer. Launch from the desktop shortcut or run `portable\dd.cmd`. Both entry points check the authenticated private GitHub release before launching. Run `portable\Disk Deflator.exe` for offline use.
+
+Primary source is `nativeui/main.blood`. Keep the GUI and scanner in Blood. Windows API glue lives in `nativeui/win.c` and `nativeui/cache.c`. The application uses Blood's unified title bar. Preserve keyboard navigation and test at 150% scaling.
+
+## Navigator and icon
+
+The navigation bar is a single row across the full bottom edge below both panes. It holds the current path, parent navigation, Copy path, page controls when needed, and an activity indicator. During a scan it shows files and bytes read and a Stop scan button. When idle it reports watcher health.
+
+Both file views support sortable headers, right-click item menus, and multi-selection. Checked rows remain selected through sorting. The selection controls copy paths or ask Windows to recycle the eligible items together. Preserve confirmation and the Windows path safeguards. Native CLI commands return exit code 2 for an invalid directory.
+
+The original icon files are `art/DiskDeflator.png` and `art/DiskDeflator.ico`. `InstallIcon.ps1` embeds the multi-size Windows icon and a small RGBA sidebar image in the portable executable. The GUI loads that image from the executable when the window opens. Keep the desktop shortcut on the updater entry point and set its IconLocation to the portable executable or the ICO.
 
 ## Live index
 

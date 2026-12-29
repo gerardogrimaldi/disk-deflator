@@ -273,3 +273,15 @@ done:
     free(items);
     return result;
 }
+
+size_t dd_brand_image(unsigned char *out, size_t capacity) {
+    HMODULE module = GetModuleHandleW(NULL);
+    HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(101), RT_RCDATA);
+    if (!resource) return 0;
+    DWORD size = SizeofResource(module, resource);
+    if (size != 48 * 48 * 4 || size > capacity) return 0;
+    const void *pixels = LockResource(LoadResource(module, resource));
+    if (!pixels) return 0;
+    memcpy(out, pixels, size);
+    return size;
+}
