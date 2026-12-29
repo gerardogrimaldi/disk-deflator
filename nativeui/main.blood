@@ -660,6 +660,16 @@ fn recycle_selection(mut s:State,mut cmds:ui.Cmds<Msg>) needs {Win,std.sys.Fs}{
  }else if result==2 {s.note="Selection includes a protected, changed, or unsupported path."}
  else if result==3 {s.note="Windows did not finish recycling. Check the remaining items before retrying."}
 }
+fn sidebar_button(mut v:ui.View<Msg>,key:str,label:str,move msg:Msg,symbol:str,tint:u32,primary:bool){
+ v.stack(key,ui.Box{w:.Fill,h:.Fixed(35.0)}){mut v=>
+  let st=v.style(ui.Style{bg:.Some(color(if primary{0x56e3bc}else{0x1c2a3c})),hover_bg:.Some(color(if primary{0x80f1d1}else{0x30455e})),radius:7.0,pad:ui.Insets{left:40.0,top:7.0,right:4.0,bottom:7.0},font:ui.Font.sized(14.0,ui.FACE_SEMIBOLD),color:.Some(color(if primary{0x102232}else{0xe2edfa}))})
+  v.button_box("action",label,.Fill,.Fill,st,move msg)
+  v.row("glyph",ui.Box{align:.Center,h:.Fill,style:v.style(ui.Style{pad:ui.Insets.xy(12.0,0.0)})}){mut v=>
+   v.decorative()
+   v.system_symbol_styled("symbol",symbol,18.0,15.0,2,.Color{color:color(tint)},v.style(ui.Style{}))
+  }
+ }
+}
 fn selection_controls(mut v:ui.View<Msg>,s:State,style:ui.StyleId){
  if !s.checked.is_empty(){
   v.row("selection",ui.Box{gap:8.0,align:.Center}){mut v=>
@@ -783,7 +793,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
  let card=v.style(ui.Style{bg:.Some(color(0x192536)),radius:12.0,pad:ui.Insets.xy(16.0,14.0)})
  v.col("root",ui.Box{w:.Fill,h:.Fill}){mut v=>
  v.row("app",ui.Box{h:.Fill,style:v.style(ui.Style{bg:.Some(color(0x0e1520))})}){mut v=>
-  v.col("side",ui.Box{w:.Fixed(242.0),h:.Fill,gap:14.0,style:v.style(ui.Style{bg:.Some(color(0x141e2c)),pad:ui.Insets.xy(18.0,22.0)})}){mut v=>
+  v.col("side",ui.Box{w:.Fixed(242.0),h:.Fill,gap:6.0,style:v.style(ui.Style{bg:.Some(color(0x141e2c)),pad:ui.Insets.xy(18.0,22.0)})}){mut v=>
    v.row("brand",ui.Box{gap:8.0,align:.Center}){mut v=>
     if !s.brand.is_none(){v.image("logo",ui.Size{w:30.0,h:30.0},s.brand);v.decorative()}
     v.text("name","Disk Deflator",heading)
@@ -799,18 +809,20 @@ fn draw(s: State, mut v: ui.View<Msg>) {
      }
      bar(mut v,d.total-d.free,d.total,156.0,if d.free<d.total/10{0xff846f}else{0x56e3bc})
      v.text("free","${units(d.free)} free",body)
-     v.text("size","${units(d.total)} total",dim)
+     if d.total>0 {let pct=(d.total-d.free)*100/d.total;v.text("size","$pct% of ${units(d.total)} used",dim)}
     }
    }}
    if !s.shortcut.is_empty() && s.path!=s.shortcut {btn(mut v,"target","Scan supplied folder",.Start(s.shortcut.clone()),true)}
-   btn(mut v,"folder","Choose folder",.Pick(0),true)
-   btn(mut v,"users","My files",.Pick(3),false)
-   btn(mut v,"apps","Program Files",.Pick(1),false)
-   btn(mut v,"x86","Program Files (x86)",.Pick(2),false)
-   btn(mut v,"installed","Installed apps",.Act(0),false)
-   btn(mut v,"bin","Recycle Bin",.Act(1),false)
-   btn(mut v,"settings","Storage settings",.Act(2),false)
-   btn(mut v,"reload","Refresh drives",.Refresh,false)
+   v.text("locations","LOCATIONS",accent)
+   sidebar_button(mut v,"folder","Choose folder",.Pick(0),"folder.fill",0x102232,true)
+   sidebar_button(mut v,"users","My files",.Pick(3),"person",0x89caff,false)
+   sidebar_button(mut v,"apps","Program Files",.Pick(1),"folder",0x89caff,false)
+   sidebar_button(mut v,"x86","Program Files (x86)",.Pick(2),"folder",0x89caff,false)
+   v.text("windows","WINDOWS",accent)
+   sidebar_button(mut v,"installed","Installed apps",.Act(0),"macwindow",0x89caff,false)
+   sidebar_button(mut v,"bin","Recycle Bin",.Act(1),"trash",0xffaf92,false)
+   sidebar_button(mut v,"settings","Storage settings",.Act(2),"gearshape",0x89caff,false)
+   sidebar_button(mut v,"reload","Refresh drives",.Refresh,"arrow.clockwise",0x89caff,false)
   }
   v.col("main",ui.Box{h:.Fill,gap:13.0,style:v.style(ui.Style{pad:ui.Insets.xy(22.0,22.0)})}){mut v=>
    if s.browsing {
@@ -963,7 +975,7 @@ pub fn main() -> u8 {
   return 0
  }
  if args.len()>0 && args[0].starts_with("--") {
-  std.sys.Stdio.write_out("Disk Deflator 1.0.6 | --drives | --report PATH | --list PATH | --largest PATH\n") catch {std.sys.IoError { .. }=>{return 3}}
+  std.sys.Stdio.write_out("Disk Deflator 1.0.7 | --drives | --report PATH | --list PATH | --largest PATH\n") catch {std.sys.IoError { .. }=>{return 3}}
   return if args[0]=="--help" {0}else{2}
  }
  if args.len()==1 && args[0].len()>=3 {s.shortcut=args[0].clone()}

@@ -1,8 +1,14 @@
 # Disk Deflator handoff
 
-Disk Deflator 1.0.6 is a portable Windows x64 disk analyzer. Launch from the desktop shortcut or run `portable\dd.cmd`. Both entry points check the authenticated private GitHub release before launching. Run `portable\Disk Deflator.exe` for offline use.
+Disk Deflator 1.0.7 is a portable Windows x64 disk analyzer. Launch from the desktop shortcut or run `portable\dd.cmd`. Both entry points check the authenticated private GitHub release before launching. Run `portable\Disk Deflator.exe` for offline use.
 
 Primary source is `nativeui/main.blood`. Keep the GUI and scanner in Blood. Windows API glue lives in `nativeui/win.c` and `nativeui/cache.c`. The application uses Blood's unified title bar. Preserve keyboard navigation and test at 150% scaling.
+
+## 1.0.7 sidebar checkpoint
+
+Eight full-width buttons use native symbols with decorative overlays and text labels. Locations and Windows group the shortcuts. Choose folder is primary. Each drive shows free space and percent used with a low-space color change. The full-width status bar and embedded brand icon remain in place.
+
+Verified on Windows at 150% with the portable executable, including Refresh drives, live status and the embedded icon. Build.ps1 passed check, lint, six Blood tests and CLI/MCP smoke checks. Local build only. No 1.0.7 release published.
 
 ## Navigator and icon
 
