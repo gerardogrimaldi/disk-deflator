@@ -785,19 +785,32 @@ fn kind_label(name:str,dir:bool)->str {
  "File"
 }
 priv fn columns(mut v:ui.View<Msg>,column:u64,descending:bool,files:bool){
- let style=v.style(ui.Style{bg:.Some(color(0x202e41)),hover_bg:.Some(color(0x324963)),pad:ui.Insets.xy(0.0,5.0),color:.Some(color(0xc3d2e5)),font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD)})
- v.row("headers",ui.Box{gap:12.0,align:.Center,h:.Fixed(36.0),style:v.style(ui.Style{bg:.Some(color(0x202e41)),pad:ui.Insets.xy(16.0,4.0)})}){mut v=>
+ let style=v.style(ui.Style{})
+ v.row("headers",ui.Box{gap:12.0,align:.Center,h:.Fixed(36.0),style:v.style(ui.Style{bg:.Some(color(0x192536)),pad:ui.Insets{left:8.0,right:24.0,top:4.0,bottom:4.0}})}){mut v=>
   v.text_box("check","",.Fixed(34.0),.Hug,style)
   if files {v.text_box("icon","",.Fixed(30.0),.Hug,style)}
-  v.button_box("name",sort_label("Name",0,column,descending),.Fill,.Fixed(28.0),style,.Sort(0))
-  v.button_box("type",sort_label("Type",1,column,descending),.Fixed(85.0),.Fixed(28.0),style,.Sort(1))
-  v.button_box("size",sort_label("Size",2,column,descending),.Fixed(148.0),.Fixed(28.0),style,.Sort(2))
-  v.button_box("date",sort_label("Date modified",3,column,descending),.Fixed(150.0),.Fixed(28.0),style,.Sort(3))
+  sort_header(mut v,"Name",0,column,descending,0.0,53.0)
+  sort_header(mut v,"Type",1,column,descending,85.0,43.0)
+  sort_header(mut v,"Size",2,column,descending,148.0,39.0)
+  sort_header(mut v,"Date modified",3,column,descending,150.0,105.0)
  }
 }
-fn sort_label(label:str,key:u64,column:u64,descending:bool)->str {
- if key!=column {return label.clone()}
- if descending {"$label  v"}else{"$label  ^"}
+fn sort_header(mut v:ui.View<Msg>,label:str,index:u64,column:u64,descending:bool,width:f32,arrow:f32){
+ let active=index==column
+ let style=v.style(ui.Style{
+  bg:.Some(color(if active{0x203c42}else{0x192536})),hover_bg:.Some(color(if active{0x284b50}else{0x25364b})),
+  radius:6.0,pad:ui.Insets.xy(8.0,5.0),color:.Some(color(if active{0x6ee9c7}else{0xb2c2d7})),
+  font:ui.Font.sized(13.0,ui.FACE_SEMIBOLD)
+ })
+ v.stack("column$index",ui.Box{w:if width==0.0{.Fill}else{.Fixed(width)},h:.Fixed(28.0)}){mut v=>
+  v.button_box("sort",label,.Fill,.Fill,style,.Sort(index))
+  if active {
+   v.row("direction",ui.Box{h:.Fill,align:.Center,style:v.style(ui.Style{pad:ui.Insets{left:arrow}})}){mut v=>
+    v.decorative()
+    v.system_symbol_styled("arrow",if descending{"arrow.down"}else{"arrow.up"},14.0,11.0,2,.Color{color:color(0x6ee9c7)},v.style(ui.Style{}))
+   }
+  }
+ }
 }
 fn color(c:u32)->ui.Color {ui.Color.from_rgb(c,1.0)}
 fn font(mut v:ui.View<Msg>, c:u32, size:f32)->ui.StyleId {
