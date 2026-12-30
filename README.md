@@ -1,56 +1,62 @@
-# Disk Deflator for Windows x64
+<div align="center">
+  <img src="https://raw.githubusercontent.com/gerardogrimaldi/disk-deflator/main/art/DiskDeflator.png" width="128" alt="Disk Deflator icon">
+  <h1>Disk Deflator</h1>
+  <p><strong>Find what is taking up space on your Windows drives.</strong></p>
+  <p>Explore folders, discover large files, and clean up with confidence.</p>
+  <p><a href="https://github.com/gerardogrimaldi/disk-deflator/releases/latest">Download for Windows</a> · <a href="https://github.com/gerardogrimaldi/disk-deflator/blob/main/MANUAL.md">User manual</a> · <a href="https://github.com/gerardogrimaldi/disk-deflator/issues">Report an issue</a></p>
+</div>
 
-Launch Disk Deflator.exe. The app opens in Folders. On launch the app loads the saved index for the first drive, or scans it if there is no saved index. Browse shows files and folders with their type, byte size, and local modification time. The bottom navigation bar shows the current path, Up and pagination when available, and disk-reading progress or live watcher status. Copy path puts the current path on the clipboard. Use the parent row or Up to go back. Click a column heading to sort, and click it again to reverse the order. Right-click a row for its item menu. Check several rows to copy their paths or recycle them together. Folder sizes and usage bars update progressively. A plus indicates a running total and an asterisk indicates skipped entries. Select a folder to enter it or Up to return. Browse within the same drive reuses the index. Stop scan cancels the initial calculation. Folders only filters completed results. Use Refresh to reload a browsing preview. Choose a drive, your profile, an installation folder or another local folder. One scan runs at a time. Selecting another location replaces the scan. Stop scan discards partial results. Refresh drives updates capacity after attaching a drive.
+## What it does
 
-After the first scan, Windows notifications update individual files and folder totals. Renames and moves within the watched tree reuse the index when Windows supplies a pair. New folders are indexed as they appear. Selecting an indexed folder reuses it. Switching to another root replaces the index. Changes can arrive after a writer closes its file. If notifications overflow or are unavailable, the window warns you. Rescan manually to recover. No periodic full scan runs. Drag the header to move the window.
+Disk Deflator is a portable Windows x64 storage analyzer built in [Blood](https://blood-lang.org/). It shows the size, type, and modification date of files and folders so you can find space to recover. Select a drive, your personal files, a program folder, or any local folder and explore the results.
 
-Bars show relative usage. Select a row to see its path and actions. Select a folder again to open it. Up returns to the parent. Largest files searches across the scan and displays the largest 1,000 matches. Filter compares names with ASCII case folding. Tab and Space operate buttons.
+- **Explore storage** with sortable columns, folder sizes, usage bars, name filtering, and a largest-files view.
+- **Work with several drives** including removable drives. The sidebar detects drive changes and its sections can be collapsed to make room.
+- **Keep a saved index** so browsing an indexed folder can reuse previous results. While the app is open, Windows notifications update changed files and folder totals.
+- **Manage files** with single and multiple selection, copy path, Explorer, and Recycle Bin actions for eligible items on fixed drives.
+- **Investigate problems** with lock checking, Windows storage settings, installed apps, and actionable messages where available.
+- **Automate read-only scans** through the command line or a local MCP server.
 
-Sizes are logical bytes. Hard links may count more than once. Sparse files, compression and skipped paths can make totals differ from volume usage. A large directory or slow disk may delay cancellation. The app saves completed indexes under %LOCALAPPDATA%\Disk Deflator. It checkpoints changes while running and saves on normal exit. On reopening it uses those saved sizes and watches for new changes. Use Rescan to include changes from while the app was closed or after Windows reports missed notifications.
+## Download and start
 
-Use Installed apps to uninstall software. Check locks queries Windows Restart Manager for a selected file. Save your work, close reported apps and retry. Windows may hide some locks. Disk Deflator never kills processes or overrides permissions. Use Show in Explorer for blocked paths.
+1. Download **Disk-Deflator.zip** from the [latest release](https://github.com/gerardogrimaldi/disk-deflator/releases/latest).
+2. Extract the entire ZIP to a folder you can write to, such as `C:\Tools\Disk Deflator`.
+3. Open **Disk Deflator.exe** to start the app. No installer is required.
+4. Select a drive or **Choose folder**. Browse the results as the scan progresses.
 
-Recycle requests Windows recycling on eligible local fixed drives. Check the path carefully. Folder operations include current contents, even changes since scanning. Cancel any Windows offer of permanent deletion if you need recovery. Recycled files still occupy space until emptied. Protected folders, incomplete subtrees, links and long paths have cleanup restrictions.
+The package is for **Windows x64**. Keep the extracted files together. For update checks, GitHub CLI (`gh.exe`) must be installed and authenticated. Double-click **dd.cmd** to check for an update and launch the app. You can also run the executable directly without an update check.
 
-## Development
+## How it works
 
-The nativeui folder contains the Blood application and UI. win.c connects to Windows drive, shell, folder picker and Restart Manager APIs. Build.ps1 uses Blood 0.0.26 and LLVM from .tools with Windows SDK and C++ build tools. Close the executable before rebuilding. The legacy Windows Forms project is separate.
+The first scan builds an index of accessible files and folders. Disk Deflator saves completed indexes under `%LOCALAPPDATA%\Disk Deflator`, watches the selected tree for changes while it is running, and updates the index from those notifications. A saved index may be stale after the app has been closed. Use **Rescan** when the app reports missed changes or you need to refresh the complete picture.
 
-For a read-only scan from PowerShell run
-    & '.\Disk Deflator.exe' --report 'C:\Users' | Out-String
+Sizes represent **logical file sizes**, which may differ from the space Windows reports on disk. Access restrictions, skipped files, compression, sparse files, and hard links can affect the comparison. Partial results are marked in the app.
 
+The app asks for confirmation before requesting deletion through Windows. The Recycle Bin is used for eligible items on fixed drives. Removable-drive files must be managed through Explorer. Some protected, changed, linked, or incompletely scanned paths cannot be deleted from the app. [Read the manual](https://github.com/gerardogrimaldi/disk-deflator/blob/main/MANUAL.md) for details and troubleshooting.
 
+## Command line and MCP
 
-## Updates and terminal
+From the extracted folder in PowerShell, for example:
 
-Double-click dd.cmd to check for a newer stable private GitHub release and launch. Run Disk Deflator.exe directly for offline use. Updates require GitHub CLI (gh.exe) authenticated with read access to gerardogrimaldi/disk-deflator. Close other copies before updating. The launcher checks the archive against GitHub's SHA-256 asset digest, stages six known files and restores backups on replacement errors. The repository and its release publishers must be trusted. There is no independent signing key.
+```powershell
+.\dd.cmd drives
+.\dd.cmd report "C:\Users"
+.\dd.cmd list "C:\Users"
+.\dd.cmd largest "C:\Users"
+.\dd.cmd check
+.\dd.cmd update
+```
 
-From the extracted folder run these commands in PowerShell.
+The local MCP server exposes `drives`, `report`, `list`, and `largest` as read-only tools. Setup, output limits, and more examples are in the [manual](https://github.com/gerardogrimaldi/disk-deflator/blob/main/MANUAL.md#command-line-and-mcp).
 
-    .\dd.cmd check
-    .\dd.cmd update
-    .\dd.cmd drives
-    .\dd.cmd report "C:\Program Files"
-    .\dd.cmd list "C:\Users"
-    .\dd.cmd largest "C:\Users"
+## Build from source
 
-The wrapper shows up to 1,000 rows. Native options are --help, --drives, --report, --list and --largest. Each command scans its own target and does not attach to an open window. Paths with spaces need quotes. Sizes are logical bytes. List columns are type, bytes, file count, skipped count and full path, separated by tabs.
+On Windows x64, install Blood 0.0.26, LLVM, Visual Studio C++ build tools, and the Windows SDK. Put Blood and LLVM on `PATH`, or place them under `.tools\bin` and `.tools\llvm\bin`. From the repository root run:
 
-## MCP
+```powershell
+.\Build.ps1
+```
 
-Use a local stdio client. Replace the example script path with your extracted path.
+The script runs Blood checks and tests, builds the app, performs CLI and MCP smoke tests, and creates `portable\Disk Deflator.exe` and `Disk-Deflator.zip`. Close running copies before rebuilding. The native application lives in `nativeui`.
 
-    {
-      "mcpServers": {
-        "disk-deflator": {
-          "command": "powershell.exe",
-          "args": ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "C:\\Tools\\Disk Deflator\\DiskDeflator.ps1", "mcp"]
-        }
-      }
-    }
-
-The four tools are drives, report, list and largest. All except drives take a path string. Results are read-only and limited to 100 rows for MCP. A connected client can see local filenames and sizes accessible to your account. No remote service or MCP deletion tool is started.
-
-## Rebuild
-
-Use Blood 0.0.26 on Windows x64, LLVM, Visual Studio C++ build tools and the Windows SDK. Put blood.exe and LLVM on PATH or use .tools\bin and .tools\llvm\bin. Run .\Build.ps1. The native desktop loop derives from Blood ui.app.run under LICENSE-Blood.txt.
+The native desktop loop includes Blood code under [LICENSE-Blood.txt](LICENSE-Blood.txt).

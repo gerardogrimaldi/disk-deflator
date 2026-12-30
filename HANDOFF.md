@@ -6,7 +6,7 @@ Local main now includes ui/clean-navigator through ca84efc by fast-forward. The 
 
 Next QA should use disposable files to verify single and batch recycling and recovery. Check long paths, narrow windows, multiple drives and scrolling across page boundaries. The previous UI tests stopped at Cancel.
 
-Disk Deflator 1.0.7 is a portable Windows x64 disk analyzer. Launch from the desktop shortcut or run `portable\dd.cmd`. Both entry points check the authenticated private GitHub release before launching. Run `portable\Disk Deflator.exe` for offline use.
+Disk Deflator 1.0.7 is a portable Windows x64 disk analyzer. Launch from the desktop shortcut or run `portable\dd.cmd`. Both entry points check the GitHub release before launching. Run `portable\Disk Deflator.exe` for offline use.
 
 Primary source is `nativeui/main.blood`. Keep the GUI and scanner in Blood. Windows API glue lives in `nativeui/win.c` and `nativeui/cache.c`. The application uses Blood's unified title bar. Preserve keyboard navigation and test at 150% scaling.
 
@@ -36,7 +36,7 @@ Run Build.ps1 from the repository root. It checks, lints, tests and builds Blood
 
 ## Distribution
 
-GitHub repository gerardogrimaldi/disk-deflator is private. Use gh authenticated for github.com. For a new stable release update VERSION and the Blood help version, build, commit and push main, then run gh release create vX.Y.Z Disk-Deflator.zip --target main --title vX.Y.Z --generate-notes. Check dd.cmd check and test dd.cmd update on a disposable extracted copy before using on a live install. Update requires the six packaged files. Keep the asset name stable. Do not publish local caches, fixture paths, logs or portable binaries to source control.
+GitHub repository gerardogrimaldi/disk-deflator is public. Use gh authenticated for github.com. For a new stable release update VERSION and the Blood help version, build, commit and push main, then run gh release create vX.Y.Z Disk-Deflator.zip --target main --title vX.Y.Z --generate-notes. Check dd.cmd check and test dd.cmd update on a disposable extracted copy before using on a live install. Update requires the six packaged files. Keep the asset name stable. Do not publish local caches, fixture paths, logs or portable binaries to source control.
 
 MCP uses PowerShell stdio. Preserve the explicit read-only allowlist and keep diagnostic text off stdout. No deletion, process termination or elevation via MCP. See README.md for client config.
 
